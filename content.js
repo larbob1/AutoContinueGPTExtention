@@ -1,0 +1,610 @@
+(() => {
+  if (document.getElementById('auto-continue-v8')) return;
+  const followup = 'great lets continue';
+  const api = globalThis.browser || globalThis.chrome;
+  const markerKey = 'auto-continue-v83-run';
+  let presets = [], libraryRevision = -1;
+  let selectedPreset = 'custom', dirty = false, startupStopped = false;
+  let startingPrompt = '', prompt = followup, settingsReady = false, savingPrompt = false, rolledAt = 0, noticeAt = 0, handoff = null;
+  const canonicalPath = p => p.replace(/\/+$/, '') || '/';
+  const chatPath = p => /^\/(?:c|uc)\/[^/]+$/.test(canonicalPath(p));
+  const routeKind = p => canonicalPath(p) === '/' ? 'home' : chatPath(p) ? 'chat' : 'other';
+  const STARTER_ROUTE_GRACE = 60000;
+  // A first submission can have several router updates before its URL stabilizes.
+  function routeAllowed(run, from, to, now, working, user) {
+    from = canonicalPath(from); to = canonicalPath(to);
+    if (from === to) return true;
+    if (!run?.starter || !['submitted','accepted'].includes(run.stage) || run.userBaseline?.n !== 0 || run.baseline?.n !== 0) return false;
+    const sameAcceptedUser = !!run.acceptedUser?.id && user?.id === run.acceptedUser.id;
+    const acceptedConflict = run.stage === 'accepted' && !!run.acceptedUser?.id && !!user?.id && !sameAcceptedUser;
+    if (acceptedConflict) return false;
+    if (from === '/' && chatPath(to)) return true;
+    if (sameAcceptedUser && chatPath(from) && (chatPath(to) || to === '/')) return true;
+    return (run.stage === 'submitted' || sameAcceptedUser) && Number.isFinite(run.sentAt) && now >= run.sentAt && now - run.sentAt <= STARTER_ROUTE_GRACE &&
+      chatPath(from) && (chatPath(to) || to === '/') && (working || run.generationSeen === true);
+  }
+  const SETTLE = 20000;
+  const OPEN_SETTLE = 15000;
+  const INSERT_SETTLE = 10000;
+  const ROLLOVER_SETTLE = 15000;
+  const SEND_READY_TIMEOUT = 90000;
+  let readyEditor = null, readySince = null, fullSince = null, insertedAt = 0, navigateAt = 0, insertedBaseline = null, draftVerifiedSince = null, draftProblem = null, liveInserted = false, observedDraft = null;
+  const RESPONSE_TIMEOUT = 30 * 60 * 1000;
+  const RETRY_DELAY = 15000;
+  let insertRetryAt = 0, routeHoldSince = null, lastWarningAt = 0;
+  const VERIFY_TIMEOUT = 180000;
+  let tabId = null, log = [], lastBusy = false;
+  const logKey = 'auto-continue-v83-diagnostics';
+  const normalize = t => clean(t || '').replace(/\s+/g,' ');
+  function digest(t) { let h = 2166136261; for (const c of normalize(t)) h = Math.imul(h ^ c.codePointAt(0),16777619); return (h >>> 0).toString(16); }
+  const signature = t => ({id:t.id || '', n:t.n, hash:digest(t.text)});
+  const differs = (old,t) => !old || (old.id && t.id && old.id !== t.id) || old.n !== t.n || old.hash !== digest(t.text);
+  // Stable IDs beat transient DOM counts and formatting; missing nodes are unknown.
+  function sameTurn(old,t) {
+    if (!old) return false;
+    if (old.id && t.id) return old.id === t.id;
+    return old.n === t.n && old.hash === digest(t.text);
+  }
+  function advanced(old,t) {
+    if (!old || !t.e) return false;
+    if (old.id && t.id) return old.id !== t.id;
+    return t.n > old.n;
+  }
+  function matchesPrompt(t, expected) { return !!t.e && typeof expected === 'string' && !!expected && (normalize(t.text) === expected || normalize(t.alternate) === expected); }
+  function follows(a,u) { return !!a.e && !!u.e && (typeof u.e.compareDocumentPosition !== 'function' || !!(u.e.compareDocumentPosition(a.e) & 4)); }
+  function record(s) {
+    log.push(`${new Date().toISOString()} ${s}`); log = log.slice(-100);
+    try { sessionStorage.setItem(logKey,JSON.stringify({tabId,log})); } catch (_) {}
+  }
+  const EDIT = ['#prompt-textarea', '#mobile-composer-prompt', 'textarea[name="prompt-textarea"]', 'form[data-chatgpt-composer] .ProseMirror[contenteditable="true"]', 'form[data-chatgpt-composer] [contenteditable="true"]', 'form .ProseMirror[contenteditable="true"]', 'form [contenteditable="true"][role="textbox"]', 'form textarea', '[contenteditable="true"][role="textbox"]'];
+  const STOP = 'button[data-testid="stop-button"], button[data-testid="stop-generating-button"], button[aria-label*="stop generating" i], button[aria-label*="stop streaming" i], button[aria-label="Stop response" i], form[data-chatgpt-composer] button[aria-label="Stop" i], #composer-submit-button[aria-label="Stop" i], #composer-submit-button[data-testid="stop-button"], button[aria-label="Stop generating response" i]';
+  const SEND = 'button[data-testid="send-button"], button[aria-label="Send prompt" i], button[aria-label="Send message" i], button[aria-label="Send" i]';
+  const visible = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+  const find = (s, root = document) => [...root.querySelectorAll(s)].find(visible);
+  function editor() {
+    // Selector priority matters: querySelectorAll on a joined list returns DOM order.
+    for (const selector of EDIT) {
+      for (const node of document.querySelectorAll(selector)) {
+        const e = node.matches('textarea, input, [contenteditable="true"]') ? node : node.querySelector('[contenteditable="true"], textarea');
+        if (!visible(e) || e.closest('[aria-hidden="true"], [hidden], [inert], [data-message-author-role], [data-conversation-role]') || e.disabled || e.readOnly || getComputedStyle(e).opacity === '0') continue;
+        return e;
+      }
+    }
+    return null;
+  }
+  const clean = text => text.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD\u034F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').replace(/\r\n/g,'\n').trim();
+  function draftVal(e) {
+    if (!e) return '';
+    if (typeof e.value === 'string') return clean(e.value);
+    // Empty rich-text editors often contain line breaks or invisible caret markers.
+    return clean(e.innerText ?? e.textContent ?? '');
+  }
+  // Rich editors may replace their DOM node or normalize spaces and line endings.
+  // Compare the entire rendered prompt, never a prefix, filename, or preset label.
+  function sameDraft(e, expected) {
+    return !!e && !!normalize(expected) && normalize(draftVal(e)) === normalize(expected);
+  }
+  function beginInserted(e, a, u, now) {
+    draft = e; insertedAt = now; draftVerifiedSince = now; draftProblem = null; liveInserted = true; observedDraft = normalize(prompt);
+    insertedBaseline = {a:signature(a),u:signature(u)};
+    phase = 'inserted'; deadline = now + SEND_READY_TIMEOUT;
+    const starter = handoff?.stage === 'opening';
+    saveMarker({stage:'prepared',path,count,starter,expected:normalize(prompt),baseline:insertedBaseline.a,userBaseline:insertedBaseline.u,acceptedUser:null,sentAt:null});
+  }
+  function checkDraft(e, now) {
+    const actual = normalize(draftVal(e));
+    const mismatch = !!actual && !sameDraft(e,prompt);
+    const liveStarter = liveInserted && handoff?.stage === 'prepared' && handoff.starter === true;
+    // Never knowingly submit another saved agent's prompt, even in relaxed mode.
+    // Shared template headings are not evidence of a different agent.
+    const otherPreset = mismatch && presets.some(p => {
+      const first = normalize(p.prompt.split('\n')[0]);
+      const expectedFirst = normalize(prompt.split('\n')[0]);
+      return normalize(p.prompt) === actual || (!!first && first !== expectedFirst && actual.startsWith(first + ' '));
+    });
+    const reason = !e ? 'composer unavailable' : hasAttachment(e) ? 'attachment present' : !actual ? 'composer temporarily empty' : otherPreset ? 'different agent preset' : mismatch && !liveStarter ? 'unverified draft' : '';
+    if (reason) {
+      if (reason !== draftProblem) record(`Draft verification: ${reason}; expectedChars=${clean(prompt).length}; actualChars=${draftVal(e).length}; editorReplaced=${!!e && e !== draft}`);
+      draftProblem = reason; draftVerifiedSince = null;
+      if (otherPreset) { stop('Stopped: different agent preset detected; draft preserved'); return false; }
+      if (now >= deadline) { warnWait(now, `Composer still unverified: ${reason}; draft preserved`); return false; }
+      show(`Waiting for composer verification: ${reason}`); return false;
+    }
+    if (e !== draft || draftVerifiedSince === null || observedDraft !== actual) {
+      record(`Draft ready; chars=${draftVal(e).length}; relaxedStarter=${mismatch}; editorReplaced=${e !== draft}`);
+      draft = e; draftVerifiedSince = now; observedDraft = actual;
+    }
+    draftProblem = null;
+    return true;
+  }
+  function draftStatus(e) {
+    return `Paused: existing draft (${draftVal(e).length} chars; ${e.id ? '#' + e.id : e.tagName.toLowerCase()})`;
+  }
+  const val = e => (e?.value ?? e?.innerText ?? e?.textContent ?? '').trim();
+  const busy = () => !!find(STOP) || !!find('.result-streaming, [data-is-streaming="true"], [data-streaming="true"]');
+  const formOf = e => e?.closest('form') || e?.closest('[data-chatgpt-composer]');
+  const usable = b => visible(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true' && !b.matches(STOP) && !/voice|dictat|stop|microphone|attach/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('data-testid') || ''));
+  function send(e) {
+    const f = formOf(e);
+    return f ? [...f.querySelectorAll(SEND)].find(usable) || null : null;
+  }
+  function turn(role) {
+    const selectors = [`[data-message-author-role="${role}"]`, `[data-conversation-role="${role}"]`, `article[data-turn="${role}"], section[data-turn="${role}"]`, `[data-chatgpt-search-unit-key$=":${role}"]`, `[data-turn="${role}"]`];
+    // Query all supported variants together, in DOM order. The first selector
+    // with a match may describe only older turns. Collapse nested wrappers.
+    const all = [...document.querySelectorAll(selectors.join(','))].filter(visible);
+    const set = new Set(all);
+    const roots = all.filter(node => {
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) if (set.has(parent)) return false;
+      return true;
+    });
+    const root = roots.at(-1);
+    if (!root) return { e:null, n:0, text:'' };
+    const e = root.querySelector(`[data-message-author-role="${role}"]`) || root;
+    const core = role === 'user' ? (e.querySelector('.whitespace-pre-wrap, [data-message-content], .user-message-bubble') || e) : e;
+    const id = e.getAttribute('data-message-id') || e.querySelector('[data-message-id]')?.getAttribute('data-message-id') || e.closest('[data-message-id]')?.getAttribute('data-message-id') || root.getAttribute('data-message-id') || '';
+    return { e, n:roots.length, text:val(core), alternate:core.textContent || '', id };
+  }
+  // Repeated identical follow-ups can leave both visible turn identities stale.
+  // An attributable live Send -> clear -> generation -> settle sequence is
+  // evidence of acceptance, even when the DOM cannot expose a new turn.
+  // No fallback on a restored legacy marker, a changed route, or a conflicting user.
+  function completedFollowupCycle(r, {now, path, working, emptyComposer, settled, newUser, match, assistantVisible, errorVisible}) {
+    const validTime = t => Number.isFinite(t) && t >= r.sentAt && t <= now;
+    return !r.starter && r.expected === followup && chatPath(path) && r.submitPath === path &&
+      Number.isFinite(r.sentAt) && r.baseline?.n > 0 && r.userBaseline?.n > 0 &&
+      r.generationSeen === true && r.composerCleared === true && validTime(r.generationStartedAt) &&
+      validTime(r.composerClearedAt) && validTime(r.generationEndedAt) &&
+      r.generationStartedAt - r.sentAt <= 60000 && r.composerClearedAt - r.sentAt <= 60000 &&
+      r.generationEndedAt > r.generationStartedAt && r.composerClearedAt <= r.generationEndedAt &&
+      now - r.generationEndedAt >= SETTLE && !working && emptyComposer && settled &&
+      (!newUser || match) && assistantVisible && !errorVisible;
+  }
+  function submissionErrorVisible() {
+    // Only official UI error/status nodes, never arbitrary assistant prose.
+    const pattern = /(?:something went wrong|error (?:generating|occurred|while generating|sending)|failed to (?:send|generate|load)|network error|unable to (?:send|generate)|try again|too many requests|rate limit|usage limit)/i;
+    return [...document.querySelectorAll('[role="alert"], [role="status"], [data-testid*="error" i]')].some(n => visible(n) && !n.closest('nav, aside, form, [contenteditable="true"]') && pattern.test(val(n)));
+  }
+  const changed = (a,b) => !a || differs(signature(a),b);
+  let enabled = false, count = 0, status = 'Off', phase = 'watch', last, before, path, quiet, deadline, sawBusy, draft, sendTime;
+  const host = document.createElement('div'); host.id = 'auto-continue-v8';
+  host.style.cssText = 'position:fixed;right:14px;top:76px;z-index:2147483647;';
+  const shadow = host.attachShadow({mode:'open'});
+  shadow.innerHTML = `<style>:host{all:initial}div{font:12px system-ui,sans-serif;background:#222;color:#fff;padding:9px 11px;border-radius:9px;box-shadow:0 2px 12px #0005;max-width:300px}button{font:inherit;border:0;border-radius:5px;padding:5px 10px;cursor:pointer;background:#fff;color:#222;margin-left:8px}p{margin:6px 0 0;overflow-wrap:anywhere}details{margin-top:7px}summary{cursor:pointer}select{box-sizing:border-box;width:100%;margin-top:6px;font:inherit;padding:5px}textarea{box-sizing:border-box;width:100%;min-width:230px;min-height:76px;margin-top:6px;font:inherit;color:#222;background:#fff;border-radius:4px;padding:5px;resize:vertical}input{box-sizing:border-box;width:100%;margin-top:6px;font:inherit;padding:5px;color:#222;background:#fff;border-radius:4px}button:disabled{opacity:.5;cursor:default}.actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}.actions button{margin:0}small{display:block;margin-top:4px;color:#ddd}</style><div><strong>Auto Continue</strong><button type="button">Enable</button><p role="status">Off</p><details><summary>New chat settings</summary><label>Saved agent presets<select id="preset"><option value="custom">Custom prompt</option></select></label><label>Preset name<input id="preset-name" maxlength="100" placeholder="Name your agent"></label><label>Starting prompt<textarea placeholder="Enter your agent’s starting prompt"></textarea></label><section class="actions"><button type="button" id="create" disabled>Save new preset</button><button type="button" id="update" disabled>Update preset</button><button type="button" id="delete" disabled>Delete preset</button></section><small id="library-status" role="status">Loading preset library…</small><section class="actions"><button type="button" id="save" disabled>Save to this tab</button><button type="button" id="revert" disabled>Restore tab prompt</button></section><small id="saved">Loading this tab’s settings…</small></details><details><summary>Diagnostics</summary><button type="button" id="copylog">Copy diagnostic log</button><textarea id="diagnostics" readonly aria-label="Diagnostic log"></textarea></details></div>`;
+  document.documentElement.append(host);
+  const toggle = shadow.querySelector('button'), info = shadow.querySelector('p');
+  const input = shadow.querySelector('textarea'), saved = shadow.querySelector('#saved');
+  const saveButton = shadow.querySelector('#save');
+  const picker = shadow.querySelector('#preset');
+  const name = shadow.querySelector('#preset-name');
+  const createButton = shadow.querySelector('#create'), updateButton = shadow.querySelector('#update');
+  const deleteButton = shadow.querySelector('#delete'), revertButton = shadow.querySelector('#revert');
+  const libraryStatus = shadow.querySelector('#library-status');
+  const selectedItem = () => presets.find(x => x.id === picker.value);
+  function renderLibrary(library, preferred = picker.value) {
+    if (!Array.isArray(library?.items) || !Number.isSafeInteger(library.revision) || library.revision < libraryRevision) return;
+    const prior = selectedItem();
+    libraryRevision = library.revision; presets = library.items;
+    const next = presets.find(x => x.id === preferred);
+    picker.replaceChildren();
+    const custom = document.createElement('option'); custom.value = 'custom'; custom.textContent = 'Custom prompt'; picker.append(custom);
+    for (const item of presets) {
+      const option = document.createElement('option'); option.value = item.id; option.textContent = item.label; picker.append(option);
+    }
+    // Do not replace an edited or assigned prompt when another tab changes the library.
+    const changedElsewhere = prior && preferred === prior.id && (!next || next.prompt !== prior.prompt || next.label !== prior.label);
+    picker.value = next && !changedElsewhere ? next.id : 'custom';
+    if (changedElsewhere) libraryStatus.textContent = 'Preset changed elsewhere. Your current text is preserved; reselect to load the new version.';
+    else libraryStatus.textContent = presets.length ? `${presets.length} saved preset(s) · stored locally` : 'No saved presets yet.';
+    if (settingsReady && !dirty) setSaved();
+    syncControls();
+  }
+  function loadTab() {
+    input.value = startingPrompt;
+    const item = presets.find(x => x.id === selectedPreset && x.prompt === startingPrompt);
+    picker.value = item ? item.id : 'custom'; name.value = item?.label || '';
+    dirty = false; setSaved(); syncControls();
+  }
+  function markDirty() {
+    dirty = input.value !== startingPrompt || (picker.value !== selectedPreset && picker.value !== 'custom');
+    if (dirty) saved.textContent = 'Unsaved changes — click Save to this tab.'; else setSaved();
+    syncControls();
+  }
+  picker.addEventListener('change', () => {
+    if (enabled || savingPrompt || !settingsReady) return;
+    const item = selectedItem();
+    if (item) { input.value = item.prompt; name.value = item.label; }
+    else { input.value = ''; name.value = ''; }
+    markDirty();
+  });
+  input.addEventListener('input', () => { if (!enabled && !savingPrompt && settingsReady) markDirty(); });
+  name.addEventListener('input', syncControls);
+  revertButton.addEventListener('click', loadTab);
+  async function modifyLibrary(type) {
+    if (!settingsReady || enabled || savingPrompt) return;
+    const item = selectedItem();
+    if (type !== 'preset-create' && !item) return;
+    if (type === 'preset-delete' && !window.confirm(`Delete preset "${item.label}"? Assigned tab prompts will be kept.`)) return;
+    savingPrompt = true; syncControls();
+    try {
+      const result = await api.runtime.sendMessage({type,id:item?.id,expected:item,label:name.value,prompt:input.value});
+      renderLibrary(result);
+      if (result.item) {
+        const current = presets.find(x => x.id === result.item.id && x.prompt === result.item.prompt && x.label === result.item.label);
+        picker.value = current ? current.id : 'custom';
+        name.value = result.item.label;
+        libraryStatus.textContent = current ? 'Preset saved locally. Click Save to this tab to assign it.' : 'Preset saved, then changed elsewhere. Your current text is preserved.';
+      } else { picker.value = 'custom'; name.value = ''; libraryStatus.textContent = 'Preset deleted. Assigned tab prompts were kept.'; }
+      markDirty();
+    } catch (err) { libraryStatus.textContent = 'Could not change preset: ' + err.message; }
+    finally { savingPrompt = false; syncControls(); }
+  }
+  createButton.addEventListener('click', () => modifyLibrary('preset-create'));
+  updateButton.addEventListener('click', () => modifyLibrary('preset-update'));
+  deleteButton.addEventListener('click', () => modifyLibrary('preset-delete'));
+  api.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes['agentPresets:v1']?.newValue) renderLibrary(changes['agentPresets:v1'].newValue);
+  });
+  syncControls();
+  const diagnostics = shadow.querySelector('#diagnostics');
+  shadow.querySelector('#copylog').addEventListener('click', async () => {
+    const report = ['Auto Continue v8.11', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
+    diagnostics.value = report;
+    try { await navigator.clipboard.writeText(report); } catch (_) { diagnostics.focus(); diagnostics.select(); }
+  });
+  function setSaved() {
+    const item = presets.find(x => x.id === selectedPreset && x.prompt === startingPrompt);
+    saved.textContent = startingPrompt ? `Assigned to this tab: ${item ? item.label : 'Custom / saved snapshot'}.` : 'No prompt saved for this tab; required for new chats.';
+  }
+  saveButton.addEventListener('click', async () => {
+    if (!settingsReady || enabled || savingPrompt || saveButton.disabled) return;
+    savingPrompt = true; syncControls();
+    try {
+      const item = selectedItem();
+      const value = input.value;
+      const requestedPreset = item && item.prompt === value ? item.id : 'custom';
+      const result = await api.runtime.sendMessage({type:'tab-prompt-set', tabId, value, preset:requestedPreset});
+      if (result.tabId !== tabId || result.value !== value || result.preset !== requestedPreset) throw new Error('Saved prompt identity mismatch');
+      startingPrompt = result.value; selectedPreset = result.preset; loadTab(); record(`Saved preset ${selectedPreset} for tab ${tabId}`);
+    } catch (err) { saved.textContent = 'Could not save: ' + err.message; }
+    finally { savingPrompt = false; syncControls(); }
+  });
+  function syncControls() {
+    const locked = !settingsReady || enabled || savingPrompt;
+    picker.disabled = input.disabled = name.disabled = saveButton.disabled = revertButton.disabled = locked;
+    const valid = !!name.value.trim() && !!input.value.trim();
+    createButton.disabled = locked || !valid;
+    updateButton.disabled = locked || !valid || !selectedItem();
+    deleteButton.disabled = locked || !selectedItem();
+  }
+  function clearMarker() {
+    handoff = null;
+    sessionStorage.removeItem(markerKey);
+  }
+  function saveMarker(update) {
+    const next = { ...handoff, ...update, tabId, updated:Date.now() };
+    sessionStorage.setItem(markerKey, JSON.stringify(next));
+    handoff = next;
+  }
+  function restore() {
+    let pending;
+    try { pending = JSON.parse(sessionStorage.getItem(markerKey) || 'null'); } catch (_) {}
+    if (!pending) return;
+    const current = canonicalPath(location.pathname);
+    if (!Number.isFinite(pending.updated) || Date.now() - pending.updated > 24 * 60 * 60 * 1000) return stop('Stopped: saved run is stale');
+    if (pending.tabId !== tabId || !['opening','prepared','submitted','accepted','watch'].includes(pending.stage) ||
+        (typeof pending.path !== 'string' || !routeAllowed(pending,pending.path,current,Date.now(),busy(),turn('user')))) {
+      clearMarker(); show('Stopped: saved run belongs to a different tab or conversation'); return;
+    }
+    if ((pending.stage === 'opening' || pending.starter) && (typeof pending.starterText !== 'string' || !pending.starterText || pending.starterText !== startingPrompt || pending.starterPreset !== selectedPreset)) {
+      return stop('Stopped: saved rollover prompt does not match this tab');
+    }
+    handoff = pending; enabled = true; count = Number(pending.count) || 0;
+    if (pending.path !== current) saveMarker({path:current});
+    rolledAt = pending.rolledAt || 0; path = current; quiet = Date.now(); last = turn('assistant'); sawBusy = false; noticeAt = 0;
+    if (pending.stage === 'opening') {
+      readySince = null;
+      if (!startingPrompt) return stop('Starting prompt missing');
+      phase = 'opening'; prompt = pending.starterText; deadline = Date.now() + VERIFY_TIMEOUT;
+      show('New chat opened; preparing starting prompt');
+    } else if (pending.stage === 'prepared') {
+      prompt = pending.starter ? pending.starterText : followup;
+      if (pending.expected !== normalize(prompt) || !pending.baseline || !pending.userBaseline) return stop('Stopped: prepared prompt identity could not be restored');
+      insertedBaseline = {a:pending.baseline,u:pending.userBaseline};
+      phase = 'inserted'; draft = null; draftVerifiedSince = null; draftProblem = null; liveInserted = false; observedDraft = null;
+      deadline = Date.now() + SEND_READY_TIMEOUT;
+      show('Restored prepared draft; verifying before Send');
+    } else if (pending.stage === 'watch') {
+      phase = 'watch'; prompt = followup; show('Restored active run; checking response');
+    } else {
+      phase = 'recover'; prompt = followup; deadline = Date.now() + VERIFY_TIMEOUT;
+      sendTime = pending.sentAt || Date.now();
+      show('Restoring submitted message; checking conversation');
+    }
+  }
+  (async () => {
+    try {
+      const [result,library] = await Promise.all([api.runtime.sendMessage({type:'tab-prompt-get'}),api.runtime.sendMessage({type:'preset-list'})]);
+      renderLibrary(library);
+      tabId = result.tabId;
+      if (!Number.isInteger(tabId)) throw new Error('Missing browser tab ID');
+      try { const old = JSON.parse(sessionStorage.getItem(logKey) || 'null'); if (old?.tabId === tabId) log = old.log || []; } catch (_) {}
+      startingPrompt = typeof result.value === 'string' ? result.value : '';
+      selectedPreset = result.preset;
+      loadTab();
+      settingsReady = true; syncControls();
+      if (!startupStopped) restore(); else clearMarker();
+    } catch (err) { saved.textContent = 'Tab settings unavailable: ' + err.message; show('Off: could not restore tab settings'); }
+  })();
+  const author = '[data-message-author-role], [data-conversation-role], [data-turn], [data-chatgpt-search-unit-key]';
+  const limitPattern = /^(?:you[’']ve reached the maximum (?:length|number of prompts allowed) for this conversation|you have reached the maximum (?:length|number of prompts allowed) for this conversation|(?:the |this )?conversation is too long|maximum conversation length reached|context (?:window|memory) full|chat memory full)(?:[.!:,\s]|$)/i;
+  const usagePattern = /^(?:you[’']ve (?:reached|hit) (?:your |the )?(?:usage|rate|message|(?:free|plus|pro|go) plan|gpt[- ]?\d[^.]{0,40}?(?:usage|message)) limit|rate limit (?:reached|exceeded)|too many requests|usage limit (?:reached|exceeded)|you have reached your (?:usage|rate|message) limit)(?:[.!:,\s]|$)/i;
+  function notice() {
+    const nodes = document.querySelectorAll('[role="alert"], [role="status"], [data-testid*="error" i], [data-testid*="limit" i], main p, main div, main h2, main h3');
+    let full = false;
+    for (const n of nodes) {
+      if (!visible(n) || n.closest('nav, aside, form, [contenteditable="true"]')) continue;
+      const message = n.closest(author);
+      const official = n.closest('[role="alert"], [role="status"], [data-testid*="error" i], [data-testid*="limit" i]');
+      if (message && !official) continue;
+      if (message && /user/.test([message.getAttribute('data-message-author-role'),message.getAttribute('data-conversation-role'),message.getAttribute('data-turn'),message.getAttribute('data-chatgpt-search-unit-key')].join(' '))) continue;
+      if (n.children.length > 3) continue;
+      const t = val(n).replace(/\s+/g,' ');
+      if (!t || t.length > 350) continue;
+      if (usagePattern.test(t)) return 'usage';
+      if (limitPattern.test(t)) full = true;
+    }
+    return full ? 'full' : '';
+  }
+  function rollover(e) {
+    if (!settingsReady) return show('Loading new chat settings');
+    if (savingPrompt) return show('Saving new chat settings');
+    if (dirty) return stop('Stopped: save the selected prompt before rollover');
+    if (!startingPrompt) return stop('Chat full: save a starting prompt, then Enable');
+    if (rolledAt && Date.now() - rolledAt < 60000) return stop('New chat reached a limit immediately; stopped');
+    if (e && (hasAttachment(e) || (draftVal(e) && !(phase === 'inserted' && sameDraft(e,prompt))))) return stop('Chat full: existing draft or attachment preserved');
+    try {
+      const next = new URL('/', location.origin);
+      if (new URLSearchParams(location.search).get('temporary-chat') === 'true') next.searchParams.set('temporary-chat','true');
+      saveMarker({rolledAt:Date.now(), count, stage:'opening', path:'/', starter:false, starterText:startingPrompt, starterPreset:selectedPreset, expected:null, baseline:null, userBaseline:null, sentAt:null});
+      phase = 'navigating'; navigateAt = Date.now(); show('Chat full; opening a new chat');
+      location.assign(next.href);
+    } catch (err) { clearMarker(); stop('Could not open new chat: ' + err.message); }
+  }
+  function show(s) {
+    if (status !== s) record(`${phase}: ${s}`);
+    status = s; info.textContent = s + (count ? ` · ${count} sent` : ''); toggle.textContent = enabled ? 'Stop' : 'Enable'; syncControls();
+  }
+  // A timeout is not evidence of failure. Stay armed, with no retry of a clicked Send.
+  function warnWait(now, message) {
+    if (now - lastWarningAt >= 60000) { record('Still waiting: ' + message); lastWarningAt = now; }
+    show('Paused: ' + message);
+  }
+  function stop(s = 'Off') { startupStopped = true; enabled = false; try { clearMarker(); } catch (_) {} show(s); }
+  function arm() {
+    if (enabled) return;
+    if (!settingsReady) return show('Wait for tab settings to load');
+    if (savingPrompt || dirty) return show('Save this tab’s prompt before enabling');
+    const current = canonicalPath(location.pathname);
+    // On the new-chat home, use the same verified starter pipeline as rollover.
+    // Existing conversations resume instead of receiving a duplicate onboarding prompt.
+    if (current === '/' && !startingPrompt.trim()) return show('Save a starting prompt or select a saved preset before enabling a new chat');
+    const e = editor();
+    if (current === '/' && e && (draftVal(e) || hasAttachment(e))) return show('Paused: existing draft or attachment preserved; clear it before enabling');
+    try {
+      startupStopped = false; routeHoldSince = null; insertRetryAt = lastWarningAt = 0; readySince = fullSince = null; readyEditor = null; clearMarker(); enabled = true; prompt = followup; rolledAt = 0; noticeAt = 0; count = 0; path = current; phase = 'watch'; last = turn('assistant'); quiet = Date.now(); sawBusy = busy(); draft = null;
+      if (current === '/') {
+        phase = 'opening'; prompt = startingPrompt; deadline = Date.now() + VERIFY_TIMEOUT;
+        saveMarker({stage:'opening',path,count,rolledAt,starterText:startingPrompt,starterPreset:selectedPreset,expected:null,baseline:null,userBaseline:null,sentAt:null});
+        show('Enabled; preparing this tab’s starting prompt');
+      } else {
+        saveMarker({stage:'watch',path,count,rolledAt}); show('Looking for a finished response');
+      }
+    } catch (err) { stop('Could not enable: ' + err.message); }
+  }
+  toggle.addEventListener('click', () => enabled ? stop() : arm());
+  function insert(e) {
+    e.focus();
+    if (document.activeElement !== e) return false;
+    if (e instanceof HTMLTextAreaElement || e instanceof HTMLInputElement) {
+      const proto = e instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto,'value').set.call(e,prompt);
+      e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:prompt}));
+      e.dispatchEvent(new Event('change',{bubbles:true}));
+    } else {
+      // Replace empty editor scaffolding, not user-entered content.
+      const selection = e.ownerDocument.getSelection();
+      if (selection && !draftVal(e)) {
+        const range = e.ownerDocument.createRange(); range.selectNodeContents(e);
+        selection.removeAllRanges(); selection.addRange(range);
+      }
+      document.execCommand('insertText',false,prompt);
+    }
+    // A controlled editor may update asynchronously. The inserted phase verifies the full draft.
+    return true;
+  }
+  const attachmentSelector = '[data-testid*="attachment" i], [data-testid*="file-preview" i], button[aria-label*="remove attachment" i], button[aria-label*="remove file" i]';
+  function hasAttachment(e) {
+    const f = formOf(e);
+    if (!f) return false;
+    return [...f.querySelectorAll(attachmentSelector)].some(n => {
+      if (!visible(n)) return false;
+      const label = n.getAttribute('aria-label') || '';
+      if (/remove (?:attachment|file)/i.test(label)) return true;
+      if (n.matches('button, input, [role="button"]')) return false;
+      if (n.querySelector('button[aria-label*="remove attachment" i],button[aria-label*="remove file" i]')) return true;
+      const id = n.getAttribute('data-testid') || '';
+      return /file-preview|attachment-(?:card|preview|item|chip)/i.test(id) || /\.(?:txt|pdf|png|jpe?g|zip|docx|csv|json|md)\b/i.test(val(n));
+    });
+  }
+  function attachmentTurn(u) {
+    if (!u.e) return false;
+    // Some UI versions expose a file card; others expose only its filename.
+    return /^pasted text(?:\s*\([^)]*\))?\.txt$/i.test(normalize(u.text)) ||
+      !!(u.e.querySelector?.('[data-testid*="attachment" i], [data-testid*="file-preview" i]') && /pasted text[^\n]*\.txt/i.test(u.text));
+  }
+  function tick() {
+    if (!enabled) return;
+    if (phase === 'navigating') { if (Date.now() - navigateAt > VERIFY_TIMEOUT) warnWait(Date.now(),'new chat navigation pending'); return; }
+    const now = Date.now(), a = turn('assistant'), u = turn('user'), e = editor(), working = busy();
+    const current = canonicalPath(location.pathname);
+    if (current !== path) {
+      if (!routeAllowed(handoff,path,current,now,working,u)) {
+        // During a starter redirect, the accepted user can temporarily vanish.
+        // Do not adopt a new path without evidence; do not send while held.
+        const provisional = handoff?.starter && ['submitted','accepted'].includes(handoff.stage) && (chatPath(current) || current === '/') && (chatPath(path) || path === '/') && !u.e && now - handoff.sentAt <= RESPONSE_TIMEOUT;
+        if (provisional) { routeHoldSince ??= now; return warnWait(now,'starter route settling; waiting for conversation identity'); }
+        record(`Unexpected route: ${routeKind(path)} -> ${routeKind(current)}; stage=${handoff?.stage}; starter=${!!handoff?.starter}`);
+        return stop('Stopped: conversation changed');
+      }
+      const previous = routeKind(path);
+      path = current; saveMarker({path});
+      record(`Starter route updated: ${previous} -> ${routeKind(current)}`); quiet = now;
+    }
+    routeHoldSince = null;
+    if (handoff && now - handoff.updated >= 60000) saveMarker({});
+    if (now - noticeAt >= 1000) {
+      noticeAt = now; const limit = notice();
+      if (limit === 'usage') return stop('Usage or rate limit reached');
+      if (limit === 'full' && !working && handoff?.stage !== 'opening' && !(handoff?.starter && handoff.stage === 'prepared') && !(handoff?.starter && ['submitted','accepted'].includes(handoff.stage) && path === '/')) {
+        if (fullSince === null) fullSince = now;
+        if (now - fullSince >= ROLLOVER_SETTLE) return rollover(e);
+        return show('Chat full; waiting 15 seconds before opening a new chat');
+      }
+      fullSince = null;
+    }
+    if (fullSince !== null) return; // Do not send while a limit notice is settling.
+    if (changed(last,a)) { last = a; quiet = now; }
+    if (lastBusy !== working) { lastBusy = working; quiet = now; record(working ? 'Generation detected' : 'Generation ended'); }
+    if (phase === 'opening') {
+      if (working || !e || a.e || u.e || draftVal(e) || hasAttachment(e)) {
+        readySince = null; readyEditor = null;
+        if (now > deadline) return warnWait(now,'waiting for empty new-chat composer');
+        return show('Waiting for empty new-chat composer');
+      }
+      if (readySince === null || readyEditor !== e) { readyEditor = e; readySince = now; }
+      if (now - readySince < OPEN_SETTLE) return show('New chat settling (15 seconds)');
+      if (now < insertRetryAt) return;
+      if (!insert(e)) { insertRetryAt = now + RETRY_DELAY; return warnWait(now,'composer not focused; will recheck in 15 seconds'); }
+      beginInserted(editor() || e,a,u,now); return show('Starting prompt entered; finding Send');
+    }
+    if (['recover','confirm','await'].includes(phase)) {
+      const run = handoff;
+      if (!run || !['submitted','accepted'].includes(run.stage)) return stop('Missing submitted-message state');
+      const recovered = phase === 'recover';
+      const emptyComposer = !!e && !draftVal(e) && !hasAttachment(e);
+      const observation = {};
+      if (emptyComposer && !run.composerCleared) { observation.composerCleared = true; observation.composerClearedAt = now; }
+      if (working && !run.generationSeen) { observation.generationSeen = true; observation.generationStartedAt = now; }
+      if (working && run.generationEndedAt) observation.generationEndedAt = null;
+      if (!working && run.generationSeen && !run.generationEndedAt) observation.generationEndedAt = now;
+      if (Object.keys(observation).length) saveMarker(observation);
+      const r = handoff;
+      const accepted = r.stage === 'accepted';
+      const match = matchesPrompt(u,r.expected) || (r.starter === true && matchesPrompt(u,r.observedExpected));
+      const newUser = !!u.e && !sameTurn(r.userBaseline,u) && (advanced(r.userBaseline,u) || differs(r.userBaseline,u));
+      const emptyBaseline = r.userBaseline?.n === 0 && r.baseline?.n === 0;
+      const starterTurn = r.starter && r.starterText?.length >= 4000 && emptyBaseline && newUser && u.n === 1 && chatPath(path) && attachmentTurn(u);
+      // Do not treat a re-render of an existing assistant message as a new reply.
+      const strongAssistant = advanced(r.baseline,a);
+      const fresh = !!a.e && !!a.text && (strongAssistant || (!sameTurn(r.baseline,a) && newUser && r.generationSeen)) &&
+        !(r.baseline?.id && a.id && r.baseline.id === a.id) && (!newUser || follows(a,u));
+      const settled = !working && now - quiet >= SETTLE;
+      // When ChatGPT hides or reformats the user turn, require independent evidence
+      // of our submission: composer cleared, observed generation, and a fresh settled reply.
+      const cycle = r.generationSeen && r.generationEndedAt && r.composerCleared && emptyComposer && fresh && settled && now - r.generationEndedAt >= SETTLE;
+      // Polling in a background tab can miss the entire busy cycle. A new user
+      // turn AND new assistant identity, in order, are independent evidence.
+      const structural = advanced(r.userBaseline,u) && strongAssistant && follows(a,u) && emptyComposer && settled;
+      const direct = (match && newUser) || starterTurn;
+      const fallback = completedFollowupCycle(r,{now,path,working,emptyComposer,settled,newUser,match,assistantVisible:!!a.e && !!a.text,errorVisible:submissionErrorVisible()});
+      const confirmation = direct ? 'user-turn' : cycle ? 'generation-cycle' : structural ? 'new-turn-pair' : 'settled-followup-cycle';
+      if (!accepted && (direct || cycle || structural || fallback)) {
+        count++;
+        saveMarker({stage:'accepted',path,count,acceptedUser:direct ? signature(u) : null,confirmation});
+        phase = 'await'; prompt = followup;
+        record(`Submission confirmed by ${confirmation}`);
+        show(recovered ? 'Message recovered; waiting for reply' : 'Message accepted; waiting for reply');
+      }
+      if (handoff.stage === 'accepted') {
+        phase = 'await'; prompt = followup;
+        const stored = handoff.acceptedUser;
+        // Different stable message IDs indicate a new user submission, not a text-format change.
+        if (stored?.id && u.id && stored.id !== u.id && !match && !starterTurn) return stop('Stopped: a different user message appeared');
+        if ((fresh || fallback) && settled && emptyComposer) {
+          if (handoff.starter && path === '/' && new URLSearchParams(location.search).get('temporary-chat') !== 'true') {
+            if (now - handoff.sentAt > RESPONSE_TIMEOUT) return warnWait(now,'new conversation URL not assigned; reply preserved');
+            return show('Reply complete; waiting for new conversation URL');
+          }
+          phase = 'watch'; saveMarker({stage:'watch',path,count,starter:false,starterText:null,starterPreset:null,acceptedUser:null,completedAssistant:signature(a),completedUser:signature(u)});
+          show('Reply complete; preparing follow-up');
+          return; // Next polling tick starts the next draft, never the same confirmation tick.
+        }
+        if (!working && now - Math.max(handoff.sentAt || now,handoff.generationEndedAt || 0) > RESPONSE_TIMEOUT) return warnWait(now,'waiting for a completed new response; no message resent');
+        return show(working ? 'Generating; waiting for completion' : fresh ? 'Response settling (20 seconds)' : 'Waiting for next assistant response');
+      }
+      if (working) return show('Generation active; verifying submitted message');
+      const verifyUntil = Math.max(deadline || 0, (handoff.generationEndedAt || 0) + VERIFY_TIMEOUT);
+      if (now > verifyUntil) {
+        if (now - lastWarningAt >= 60000) record(`Confirmation evidence: generation=${!!r.generationSeen}; ended=${!!r.generationEndedAt}; cleared=${!!r.composerCleared}; emptyNow=${emptyComposer}; userVisible=${!!u.e}; userChanged=${newUser}; userMatch=${match}; assistantVisible=${!!a.e}; assistantFresh=${fresh}; settled=${settled}; fallback=${fallback}; generationStartRecorded=${!!r.generationStartedAt}; clearTimeRecorded=${!!r.composerClearedAt}`);
+        return warnWait(now,'send not verified yet; no duplicate sent; will keep checking');
+      }
+      return show('Waiting to verify submitted message');
+    }
+    if (working) {
+      if (phase === 'inserted') { draftVerifiedSince = null; return show('Paused: another response is active; draft preserved'); }
+      quiet = now; show('Generating; waiting for completion'); return;
+    }
+    if (phase === 'inserted') {
+      if (!sameTurn(insertedBaseline?.a,a) || !sameTurn(insertedBaseline?.u,u)) {
+        draftVerifiedSince = null;
+        return warnWait(now,'conversation baseline changed or temporarily hidden; draft preserved');
+      }
+      if (!checkDraft(e,now)) return;
+      if (now - draftVerifiedSince < INSERT_SETTLE) return show('Prompt entered; waiting 10 seconds before Send');
+      const b = send(e);
+      if (b) {
+        before = { assistant: a, user: u }; phase = 'confirm'; deadline = now + VERIFY_TIMEOUT; sendTime = now;
+        const isStarter = handoff?.stage === 'prepared' && handoff.starter === true;
+        if (isStarter && (a.e || u.e || path !== '/' || prompt !== handoff.starterText || prompt !== startingPrompt || handoff.starterPreset !== selectedPreset)) return stop('Stopped: new chat or starter identity changed');
+        saveMarker({stage:'submitted', path, count, sentAt:now, starter:isStarter, acceptedUser:null, expected:normalize(prompt), observedExpected:isStarter ? observedDraft : null, baseline:signature(a), userBaseline:signature(u), submitPath:path, generationSeen:false,generationStartedAt:null,generationEndedAt:null,composerCleared:false,composerClearedAt:null,confirmation:null});
+        show(isStarter ? 'Submitting starting prompt' : 'Submitting follow-up'); b.click();
+      } else if (now > deadline) warnWait(now,'Send button not ready; draft preserved');
+      else show('Waiting for Send button');
+      return;
+    }
+    if (!e) return show('Message box not found');
+    if (!a.e || !a.text) return show('Waiting for an assistant response');
+    if (now - quiet < SETTLE) return show('Response settling (20 seconds)');
+    if (u.e && !follows(a,u) && !(handoff?.completedAssistant && sameTurn(handoff.completedAssistant,a) && sameTurn(handoff.completedUser,u))) return show('Waiting for assistant reply to latest message');
+    if (draftVal(e)) return show(draftStatus(e));
+    if (hasAttachment(e)) return show('Paused: attachment present');
+    if (now < insertRetryAt) return;
+    if (!insert(e)) { insertRetryAt = now + RETRY_DELAY; return warnWait(now,'composer not focused; will recheck in 15 seconds'); }
+    beginInserted(editor() || e,a,u,now); show('Prompt entered; finding Send');
+  }
+  for (const type of ['beforeinput','paste','drop','cut']) {
+    document.addEventListener(type, event => {
+      if (!enabled || !['inserted','confirm','recover','await'].includes(phase) || !event.isTrusted) return;
+      const e = editor();
+      if (e && (event.target === e || e.contains(event.target))) stop('Stopped: manual composer edit; draft preserved');
+    },true);
+  }
+  document.addEventListener('click', e => {
+    if (!enabled || !e.isTrusted || !(e.target instanceof Element)) return;
+    if (e.target.closest(STOP)) return stop('Stopped manually');
+    if (['inserted','confirm','recover','await'].includes(phase) && e.target.closest(SEND)) return stop('Stopped: manual send');
+    if (['confirm','recover','await'].includes(phase) && e.target.closest('button[data-testid*="regenerate" i], button[aria-label*="regenerate" i], button[aria-label*="try again" i], button[aria-label*="retry" i], button[data-testid*="retry" i]')) return stop('Stopped: manual retry or regeneration');
+    const link = e.target.closest('a[href]');
+    if (link && ['confirm','recover','await'].includes(phase)) {
+      const url = new URL(link.href,location.href);
+      if (url.origin === location.origin && (chatPath(url.pathname) || canonicalPath(url.pathname) === '/') && canonicalPath(url.pathname) !== path) stop('Stopped: manual conversation navigation');
+    }
+  },true);
+  setInterval(() => { try { tick(); } catch(e) { stop('Error: ' + e.message); } },1000);
+  api?.runtime?.onMessage.addListener((m,_sender,reply) => {
+    if (m.type === 'continue-start') arm(); else if (m.type === 'continue-stop') stop();
+    else if (m.type !== 'continue-status') return;
+    reply({enabled,count,status,ready:settingsReady && !savingPrompt && !dirty});
+  });
+})();

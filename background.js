@@ -1,0 +1,69 @@
+// The reusable library is local; assigned prompts are independent session snapshots.
+(() => {
+  const api = globalThis.browser || globalThis.chrome;
+  const key = id => `startingPrompt:v83:tab:${id}`;
+  const libraryKey = 'agentPresets:v1';
+  const types = ['tab-prompt-get','tab-prompt-set','preset-list','preset-create','preset-update','preset-delete'];
+  let queue = Promise.resolve();
+  async function readLibrary() {
+    const raw = (await api.storage.local.get(libraryKey))[libraryKey];
+    if (raw === undefined) return {revision:0, items:[]};
+    if (!Number.isSafeInteger(raw?.revision) || !Array.isArray(raw.items)) throw new Error('Invalid preset library.');
+    return raw;
+  }
+  const same = (a,b) => !!a && !!b && a.id === b.id && a.label === b.label && a.prompt === b.prompt;
+  api.runtime.onMessage.addListener((message, sender) => {
+    if (!types.includes(message?.type)) return;
+    const id = sender.tab?.id;
+    if (!Number.isInteger(id) || id < 0 || sender.frameId !== 0)
+      return Promise.reject(new Error('Settings require a top-level tab.'));
+    const task = queue.then(async () => {
+      if (message.type.startsWith('preset-')) {
+        const library = await readLibrary();
+        if (message.type === 'preset-list') return library;
+        const items = library.items.slice();
+        const index = items.findIndex(x => x.id === message.id);
+        if (message.type !== 'preset-create' && !same(items[index],message.expected))
+          throw new Error('Preset was changed or removed in another tab. Select it again.');
+        let item = null;
+        if (message.type === 'preset-delete') items.splice(index,1);
+        else {
+          const label = typeof message.label === 'string' ? message.label.trim() : '';
+          const prompt = message.prompt;
+          if (!label || label.length > 100 || typeof prompt !== 'string' || !prompt.trim())
+            throw new Error('Enter a preset name (1–100 characters) and a nonempty prompt.');
+          if (items.some((x,i) => x.label.toLowerCase() === label.toLowerCase() && (message.type === 'preset-create' || i !== index)))
+            throw new Error('A preset with that name already exists.');
+          item = {id:message.type === 'preset-create' ? crypto.randomUUID() : items[index].id, label, prompt};
+          if (message.type === 'preset-create') items.push(item); else items[index] = item;
+        }
+        const next = {revision:library.revision+1, items};
+        await api.storage.local.set({[libraryKey]:next});
+        return {...next, item};
+      }
+      const store = api.storage.session;
+      if (!store) throw new Error('Browser session storage unavailable.');
+      const k = key(id);
+      if (message.type === 'tab-prompt-get') {
+        const v = (await store.get(k))[k];
+        if (!v || v.tabId !== id || typeof v.value !== 'string') return {tabId:id, value:'', preset:'custom'};
+        return {...v, preset:typeof v.preset === 'string' ? v.preset : 'custom'};
+      }
+      if (message.tabId !== id || typeof message.value !== 'string') throw new Error('Tab mismatch or invalid prompt.');
+      const preset = message.preset || 'custom';
+      if (preset !== 'custom') {
+        const item = (await readLibrary()).items.find(x => x.id === preset);
+        if (!item || item.prompt !== message.value) throw new Error('Preset text mismatch. Select it again or save as a custom prompt.');
+      }
+      const v = {tabId:id, value:message.value, preset};
+      await store.set({[k]:v});
+      return v;
+    });
+    // Serialize read/modify/write operations across tabs, even after a failed request.
+    queue = task.catch(() => {});
+    return task;
+  });
+  api.tabs.onRemoved.addListener(id => {
+    queue = queue.then(() => api.storage.session?.remove(key(id))).catch(() => {});
+  });
+})();
