@@ -114,7 +114,7 @@
     try { return ['https://chatgpt.com','https://chat.openai.com'].includes(new URL(url).origin); }
     catch (_) { return false; }
   }
-  async function repairArmedTab(id, epoch) {
+  async function ensureTabPanel(id, epoch = null) {
     if (repairing.has(id)) return;
     repairing.add(id);
     try {
@@ -124,8 +124,10 @@
         const health = await api.tabs.sendMessage(id,{type:'continue-health'},{frameId:0});
         if (health?.alive) return;
       } catch (_) {}
-      const current = (await api.storage.session.get(runKey(id)))[runKey(id)];
-      if (!current?.armed || current.epoch !== epoch) return;
+      if (epoch !== null) {
+        const current = (await api.storage.session.get(runKey(id)))[runKey(id)];
+        if (!current?.armed || current.epoch !== epoch) return;
+      }
       await api.scripting.executeScript({target:{tabId:id,frameIds:[0]},files:['timings.js','content.js']});
     } catch (_) { /* Tab unavailable or transient browser failure: next alarm retries. */ }
     finally { repairing.delete(id); }
@@ -135,7 +137,7 @@
       const entries = await api.storage.session.get(null);
       await Promise.allSettled(Object.entries(entries).filter(([k,v]) =>
         /^armedRun:v1:tab:\d+$/.test(k) && v?.armed && typeof v.epoch === 'string'
-      ).map(([k,v])=>repairArmedTab(Number(k.split(':').pop()),v.epoch)));
+      ).map(([k,v])=>ensureTabPanel(Number(k.split(':').pop()),v.epoch)));
     } catch (_) {}
   }
   async function ensureMonitor() {
@@ -144,8 +146,21 @@
     } catch (_) {}
   }
   api.alarms.onAlarm.addListener(alarm=>{if (alarm.name===monitorName) void monitorArmedTabs();});
-  api.runtime.onStartup.addListener(()=>{void ensureMonitor();});
-  api.runtime.onInstalled.addListener(()=>{void ensureMonitor();});
+  async function scanOpenChatTabs() {
+    try {
+      const tabs = await api.tabs.query({url:['https://chatgpt.com/*','https://chat.openai.com/*']});
+      await Promise.allSettled(tabs.filter(t=>Number.isInteger(t.id)).map(t=>ensureTabPanel(t.id)));
+    } catch (_) {}
+  }
+  // UI startup is independent of whether an agent is enabled. Existing open
+  // tabs after install/update and normal page loads need no toolbar click.
+  api.tabs.onUpdated.addListener((id,change,tab)=>{
+    if (change.status === 'complete' && allowedUrl(tab.url)) void ensureTabPanel(id);
+  });
+  api.tabs.onActivated.addListener(({tabId})=>{void ensureTabPanel(tabId);});
+  api.permissions?.onAdded?.addListener(()=>{void scanOpenChatTabs();});
+  api.runtime.onStartup.addListener(()=>{void ensureMonitor();void scanOpenChatTabs();});
+  api.runtime.onInstalled.addListener(()=>{void ensureMonitor();void scanOpenChatTabs();});
   void ensureMonitor();
   api.tabs.onRemoved.addListener(id => {
     queue = queue.then(() => api.storage.session?.remove([key(id),timingKey(id),runKey(id)])).catch(() => {});
