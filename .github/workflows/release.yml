@@ -1,0 +1,51 @@
+name: Browser packages and release
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check scripts and run tests
+        run: |
+          for f in timings.js background.js content.js popup.js; do node --check "$f"; done
+          node tests/timing.test.cjs
+          node tests/watchdog.test.cjs
+      - name: Package both browsers
+        run: python3 scripts/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-packages
+          path: dist/*.zip
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-packages
+          path: dist
+      - name: Publish versioned packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
+          tag="v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; not replacing published assets."
+            exit 0
+          fi
+          gh release create "$tag" dist/*.zip --target "$GITHUB_SHA" --title "AutoContinue $tag" --notes "Separate Firefox and Chromium packages. Chromium supports Chrome, Edge, Brave, Opera and Vivaldi via unpacked installation. Firefox ZIP is for temporary add-on loading or signing; it is not a signed store release. Browser-specific live validation remains outstanding."

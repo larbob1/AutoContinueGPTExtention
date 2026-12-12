@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Auto Continue",
-  "version": "8.12.0",
-  "description": "Continue ChatGPT with reusable local agent presets and independent per-tab starting prompts.",
+  "version": "8.13.0",
+  "description": "Continue ChatGPT with per-tab prompts and adjustable recovery and workflow timings.",
   "action": {
     "default_title": "ChatGPT Auto Continue",
     "default_popup": "popup.html"
@@ -14,6 +14,7 @@
         "https://chat.openai.com/*"
       ],
       "js": [
+        "timings.js",
         "content.js"
       ],
       "run_at": "document_idle"
@@ -26,7 +27,8 @@
         "required": [
           "none"
         ]
-      }
+      },
+      "strict_min_version": "128.0"
     }
   },
   "permissions": [
@@ -34,6 +36,7 @@
   ],
   "background": {
     "scripts": [
+      "timings.js",
       "background.js"
     ]
   }
