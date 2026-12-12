@@ -2,8 +2,9 @@
 (() => {
   const api = globalThis.browser || globalThis.chrome;
   const key = id => `startingPrompt:v83:tab:${id}`;
+  const timingKey = id => `timings:v1:tab:${id}`;
   const libraryKey = 'agentPresets:v1';
-  const types = ['tab-prompt-get','tab-prompt-set','preset-list','preset-create','preset-update','preset-delete'];
+  const types = ['tab-prompt-get','tab-prompt-set','tab-timing-get','tab-timing-set','preset-list','preset-create','preset-update','preset-delete'];
   let queue = Promise.resolve();
   async function readLibrary() {
     const raw = (await api.storage.local.get(libraryKey))[libraryKey];
@@ -43,6 +44,14 @@
       }
       const store = api.storage.session;
       if (!store) throw new Error('Browser session storage unavailable.');
+      if (message.type.startsWith('tab-timing-')) {
+        const k = timingKey(id);
+        if (message.type === 'tab-timing-get') return {tabId:id, timings:AutoContinueTiming.load((await store.get(k))[k])};
+        if (message.tabId !== id) throw new Error('Timing settings tab mismatch.');
+        const timings = AutoContinueTiming.validate(message.timings);
+        await store.set({[k]:timings});
+        return {tabId:id,timings};
+      }
       const k = key(id);
       if (message.type === 'tab-prompt-get') {
         const v = (await store.get(k))[k];
@@ -64,6 +73,6 @@
     return task;
   });
   api.tabs.onRemoved.addListener(id => {
-    queue = queue.then(() => api.storage.session?.remove(key(id))).catch(() => {});
+    queue = queue.then(() => api.storage.session?.remove([key(id),timingKey(id)])).catch(() => {});
   });
 })();
