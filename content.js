@@ -86,11 +86,13 @@
     return !!e && !!normalize(expected) && normalize(draftVal(e)) === normalize(expected);
   }
   function beginInserted(e, a, u, now) {
+    if (!enabled || !handoff || !['opening','watch'].includes(handoff.stage)) return false;
     draft = e; insertedAt = now; draftVerifiedSince = now; draftProblem = null; liveInserted = true; observedDraft = normalize(prompt);
     insertedBaseline = {a:signature(a),u:signature(u)};
     phase = 'inserted'; deadline = now + ms('sendReady');
     const starter = handoff?.stage === 'opening';
     saveMarker({stage:'prepared',path,count,starter,expected:normalize(prompt),baseline:insertedBaseline.a,userBaseline:insertedBaseline.u,acceptedUser:null,sentAt:null});
+    return true;
   }
   function checkDraft(e, now) {
     const actual = normalize(draftVal(e));
@@ -286,7 +288,7 @@
   syncControls();
   const diagnostics = shadow.querySelector('#diagnostics');
   shadow.querySelector('#copylog').addEventListener('click', async () => {
-    const report = ['Auto Continue v8.13', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
+    const report = ['Auto Continue v8.13.1', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
     diagnostics.value = report;
     try { await navigator.clipboard.writeText(report); } catch (_) { diagnostics.focus(); diagnostics.select(); }
   });
@@ -482,9 +484,26 @@
     } catch (err) { stop('Could not enable: ' + err.message); }
   }
   toggle.addEventListener('click', () => enabled ? stop() : arm());
+  // Firefox can emit a trusted beforeinput during our synchronous execCommand.
+  // Scope the exception to this exact editor and operation, not a time window.
+  let insertingEditor = null;
+  function isOwnInsertionEvent(event) {
+    return !!insertingEditor && event.type === 'beforeinput' &&
+      event.inputType === 'insertText' &&
+      (event.target === insertingEditor || insertingEditor.contains(event.target));
+  }
   function insert(e) {
+    if (!enabled || insertingEditor || draftVal(e) || hasAttachment(e)) return false;
+    insertingEditor = e;
+    try {
+      return insertIntoEditor(e);
+    } finally {
+      insertingEditor = null;
+    }
+  }
+  function insertIntoEditor(e) {
     e.focus();
-    if (document.activeElement !== e) return false;
+    if (!enabled || document.activeElement !== e || draftVal(e) || hasAttachment(e)) return false;
     if (e instanceof HTMLTextAreaElement || e instanceof HTMLInputElement) {
       const proto = e instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto,'value').set.call(e,prompt);
@@ -497,6 +516,7 @@
         const range = e.ownerDocument.createRange(); range.selectNodeContents(e);
         selection.removeAllRanges(); selection.addRange(range);
       }
+      if (!enabled) return false;
       document.execCommand('insertText',false,prompt);
     }
     // A controlled editor may update asynchronously. The inserted phase verifies the full draft.
@@ -586,9 +606,12 @@
       if (readySince === null || readyEditor !== e) { readyEditor = e; readySince = now; }
       if (now - readySince < ms('newChatSettle')) return show('New chat settling (' + duration('newChatSettle') + ')');
       if (now < insertRetryAt) return;
-      if (!insert(e)) { insertRetryAt = now + ms('insertRetry'); return warnWait(now,'composer not focused; will recheck in ' + duration('insertRetry')); }
+      const inserted = insert(e);
+      if (!enabled) return; // A genuine stop during insertion must not recreate a run.
+      if (!inserted) { insertRetryAt = now + ms('insertRetry'); return warnWait(now,'composer not focused; will recheck in ' + duration('insertRetry')); }
       saveMarker({recoveryDraft:null,recoveryFrom:null});
-      beginInserted(editor() || e,a,u,now); return show('Starting prompt entered; finding Send');
+      if (beginInserted(editor() || e,a,u,now)) show('Starting prompt entered; finding Send');
+      return;
     }
     if (['recover','confirm','await'].includes(phase)) {
       const run = handoff;
@@ -684,12 +707,14 @@
     if (draftVal(e)) return show(draftStatus(e));
     if (hasAttachment(e)) return show('Paused: attachment present');
     if (now < insertRetryAt) return;
-    if (!insert(e)) { insertRetryAt = now + ms('insertRetry'); return warnWait(now,'composer not focused; will recheck in ' + duration('insertRetry')); }
-    beginInserted(editor() || e,a,u,now); show('Prompt entered; finding Send');
+    const inserted = insert(e);
+    if (!enabled) return;
+    if (!inserted) { insertRetryAt = now + ms('insertRetry'); return warnWait(now,'composer not focused; will recheck in ' + duration('insertRetry')); }
+    if (beginInserted(editor() || e,a,u,now)) show('Prompt entered; finding Send');
   }
   for (const type of ['beforeinput','paste','drop','cut']) {
     document.addEventListener(type, event => {
-      if (!enabled || !event.isTrusted) return;
+      if (!enabled || !event.isTrusted || isOwnInsertionEvent(event)) return;
       const e = editor();
       if (e && (event.target === e || e.contains(event.target))) stop('Stopped: manual composer edit; draft preserved');
     },true);
