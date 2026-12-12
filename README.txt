@@ -1,67 +1,57 @@
-ChatGPT Auto Continue — version 8.15.0
+ChatGPT Auto Continue 9.0.0
 
-INSTALL (Firefox)
-Stop existing automation. Open about:debugging#/runtime/this-firefox, remove the previous temporary version if necessary, then Load Temporary Add-on and choose this ZIP (or extract and choose manifest.json). Refresh ChatGPT tabs. Firefox 115+ with extension session storage is required. Temporary add-ons are removed on browser restart; uninstalling an add-on may also remove its saved library. Keep a separate copy of important prompts.
+Firefox is the primary supported browser. Chromium is a secondary compatibility package for other users.
 
-CREATE AND USE YOUR OWN PRESETS
-Open New chat settings in the on-page Auto Continue panel while stopped.
-1. Select Custom prompt, enter a preset name and paste the starting prompt.
-2. Click Save new preset to put it in your reusable local library. No built-in agent prompts are included.
-3. Click Save to this tab to assign that exact prompt to the current tab.
-4. In another tab, choose any saved preset and click Save to this tab. The library is shared across tabs, but assignments are not.
-5. To edit a preset, select it, change its name or prompt, then click Update preset. To delete it, select it and click Delete preset, then confirm. Other tabs' assigned prompts remain unchanged. To use a revised prompt in a tab, explicitly select it and save to that tab.
-6. Restore tab prompt discards unsaved form changes and displays the current tab assignment. A custom prompt can be assigned without saving it in the library.
+A simple per-tab continuation tool. Four controller stages: wait for a
+finished assistant response, prepare the prompt, verify submission, and
+recover by starting a new chat. Recoverable failures do not disable a run.
 
-The library uses local extension storage, with no cloud sync, and remains across tab closures and normal browser restarts while the extension and its storage are retained. Assigned prompts use session storage keyed by browser tab ID; they survive page refreshes and same-tab rollover, but not tab closure or browser restart. Old built-in presets are not imported into the reusable library; any surviving old tab assignment remains a snapshot. New/duplicated tabs begin unassigned. Settings are locked while automation is active. Do not save secrets in preset prompts; extension storage is not a password vault.
+INSTALL
+Firefox 128+: extract the Firefox release, open
+about:debugging#/runtime/this-firefox, click Load Temporary Add-on, and
+choose manifest.json. Temporary extensions disappear when Firefox exits.
+Chromium browsers: extract the Chromium release, enable Developer mode
+on the extensions page, and select Load unpacked. These are development
+packages, not signed store releases. Grant access only to the ChatGPT sites.
+Refresh existing ChatGPT tabs after loading the extension.
 
-Existing automation continues to send “great lets continue” after completed responses. Enable in a blank chat sends the assigned starter first; Enable in an existing conversation resumes follow-ups. Existing waits, usage/rate-limit stops, manual stop, and no-repeat handling for uncertain sends remain in place. The wrong-preset draft check now uses the saved library, and shared template headings do not alone flag another agent. It does not transfer old chat history, reset usage limits, or preserve a custom GPT or project. Live Firefox/ChatGPT validation is still required; local tests covered storage operations with mocked browser APIs and on-page controls in Chromium with mocked extension APIs.
+USE
+1. Open the panel's New chat settings and enter a starting prompt.
+2. Save a reusable preset if desired, then Save to this tab.
+3. Enable Auto Continue. In a blank chat, it sends the starter first.
+   In an existing chat, it sends "great lets continue" after responses.
+4. Stop explicitly with the panel or toolbar popup. Settings are locked
+   while enabled. Configure timings in seconds.
 
-HISTORICAL CHANGELOG (older versions used bundled presets)
+RECOVERY
+A clearly failed Send with the identical unsent draft and no evidence of
+submission receives one retry. A second clear failure triggers recovery.
+An uncertain submission is never blindly duplicated: the inactivity
+watchdog starts a fresh chat when safe. Failed new-chat attempts repeat
+at the configured recovery interval. Defaults: inactivity and recovery
+retry 20 minutes, response settling 20 seconds, new-chat settling 15
+seconds, before-Send delay 10 seconds. All timing controls remain available.
 
-Version 5: prioritizes the real prompt editor, ignores invisible characters in empty drafts, and reports the selected editor and visible draft length when paused.
+A new chat receives the saved starter, not previous conversation history.
+Unknown drafts and attachments are preserved. Explicit service usage/rate
+limits suspend sending and navigation; automation waits for availability
+and a cooldown. It does not reset or bypass service limits.
 
-Version 6: isolates starting prompts per browser tab, removes shared prompt synchronization, and retains the existing follow-up, limit detection, and stop behavior. Firefox 115+ with extension session storage is required.
+The browser keeps a per-tab enabled record and a minimal controller
+checkpoint. Saved preset library keys and tab-specific prompt/timing keys
+are unchanged. Closing a tab or browser, disabling the extension, loss of
+site access, or browser session storage reset prevents continued operation.
+After installing/updating, verify the preset assignment and Enable once.
+Important prompts should also be backed up separately.
 
-Version 7: retains the rollover marker until the first ordinary follow-up is submitted, restores automation after a new conversation document reload, checks for the saved starter before resuming, waits up to 60 seconds for the composer or send confirmation, and extends the no-response timeout to 30 minutes of waiting without a detected active generation. It never automatically retries an unconfirmed starting prompt. Usage/rate limits and manual stops remain stop conditions.
-
-Version 8: persists the active run through same-tab page reloads, including ordinary follow-up submissions; uses tab ID to reject duplicated-tab state; normalizes rendered prompt whitespace for confirmation; checks assistant reply ordering; adds an eight-second settling period and a local diagnostic log. Open Diagnostics and click Copy diagnostic log if the extension stops. Logs contain status transitions and times, not prompts, messages or conversation URLs. Stops on usage/rate limits and does not retry uncertain submissions. Firefox temporary add-ons still require setup after restart.
-
-Version 8.1: select AI 1, AI 2, AI 3, AI 5 or AI 6 in New chat settings and click Save prompt. Each tab retains its own selection. Custom prompt remains available; editing preset text switches to Custom. Long starter prompts rendered as attachments can be recognized after a same-tab new-conversation transition without matching their displayed text. Recovery requires a submitted user turn and a new assistant reply; uncertain sends are not retried. Diagnostics remain local. Tested with a simulated browser DOM and mocked extension storage; live Firefox/ChatGPT verification is still required.
-
-Version 8.3: includes all five original presets and uses a new tab-specific storage namespace. Configure each tab again after upgrading. Settings are locked while enabled and unsaved changes prevent enabling. The background verifies the browser sender tab ID, top-level frame, and preset text. The saved run contains the exact starter and preset and rejects any mismatch on recovery; no shared prompt fallback. Delays: 15 seconds of a persistent conversation-full notice before navigation, 15 seconds of a stable empty composer before inserting a starter, 10 seconds after inserting any prompt before clicking Send, and 20 seconds of a stable completed assistant response before inserting a follow-up. Polls every second; background-tab throttling may extend these times. Composer/send verification timeouts increased to 3 minutes and 90 seconds respectively. Stop and usage limits are not deliberately delayed. If a draft changes or the conversation changes during a delay, the extension stops instead of submitting it. An attachment-only starter cannot be verified by its actual file contents; the fallback requires a previously submitted long prompt, empty baseline, first user turn and recognizable pasted-text attachment. No retry on uncertainty. A saved active run older than 24 hours is rejected. Live Firefox testing remains necessary.
-
-Version 8.4: Enable on the blank new-chat home now initiates the same verified, per-tab starter submission pipeline as rollover. The composer must be empty and stable for 15 seconds, followed by the existing 10-second pre-send delay. A missing starter or existing draft/attachment prevents starting. The existing conversation path still resumes normal follow-ups without repeating the starter. Both popup and on-page Enable use the same handler. Storage keys are unchanged from 8.3.
-
-Version 8.5: verifies the full normalized draft instead of requiring the original composer DOM node. If ChatGPT replaces the editor but retains the same prompt, verification restarts the 10-second send delay. Temporary missing/empty composers can recover within the original 90-second timeout; changed text, manual edits and unverified attachments are never sent. Attachment menu buttons and empty containers are not mistaken for uploaded files. Diagnostics include expected/observed character counts, replacement status and failure reason, without prompt text. If an attachment-only draft cannot be verified, review it and send manually, then enable on the existing conversation. All tab-specific preset checks and prior delays remain.
-
-Version 8.6: persists the prepared-message state across a same-tab reload and requires the saved conversation baseline, exact normalized prompt and preset identity before restarting the full 10-second verification delay. A missing or changed draft is never automatically reinserted in the prepared phase. Attachment-only drafts are preserved on conversation rollover. Send must be explicitly identified by its label or test ID; unknown submit buttons are not clicked. Controlled composer updates may appear asynchronously after insertion; no direct DOM fallback is used. For ordinary new chats, wait for the new conversation URL before scheduling follow-ups. The popup disables Enable when settings are unsaved or saving. All existing delays remain unchanged. If ChatGPT changes the interface or an attachment cannot be verified, review and send manually. Live Firefox verification remains necessary.
-
-Version 8.7: removes the immediate text-diff stop. For a live starting prompt inserted by the extension, a nonempty draft can be sent even if the rendered text differs, after 10 seconds of stability. Another known agent preset, trusted manual composer edits, missing/empty editors, attachments, and mismatched restored drafts remain guarded. Normal follow-ups still require matching text. Submission confirmation can match the intended starter or the observed stable draft. This relaxed check can send altered or incomplete text if the site changes it; review the draft if necessary. No change to wait times or stored presets.
-
-Version 8.8: fixes two live-reported false stops after successful submissions. Normalizes trailing slashes in conversation paths and permits bounded provisional route changes (60 seconds) during an initial starter submission with an empty baseline and generation evidence; ordinary conversation changes and conflicting accepted user IDs still stop the run. Adds a second confirmation path for reformatted or virtualized user turns: the composer must clear, a generation must be observed to start and end, and a new assistant reply must be visible and settled for 20 seconds. It does not confirm on a generation indicator alone, an old assistant message, or a nonempty draft. These observations persist through reload, and no unconfirmed submission is automatically retried. The verification deadline extends after generation ends. Trusted manual sends, composer edits and conversation-link navigation stop automation during confirmation. The diagnostic log reports evidence flags and route categories without including conversation IDs or prompt text. The five original presets, tab storage isolation, usage/rate limit stops, and 15/10/20/15-second delays remain unchanged. Fourteen mocked-DOM regression scenarios for the confirmation and route fixes passed; live Firefox validation is still required.
-
-Version 8.9: transient composer, send readiness, missing response, and send confirmation timeouts now pause and keep checking while enabled. A clicked Send is never retried automatically. Stable turn IDs take priority over transient DOM counts. A settled, ordered pair of new user and assistant identities plus an empty composer can confirm a send even if browser polling missed generation. Temporary missing turn identity during starter routing can wait for recovery. Manual stops, verified wrong-tab/preset state, unexpected navigation, and service usage/rate limits still stop; ambiguity can leave the extension paused indefinitely. A 15-second retry is used only when insertion did not focus an empty composer. Existing 15/10/20/15-second delays and presets are unchanged. Live Firefox verification remains required.
-
-Version 8.10: fixes the repeated-follow-up confirmation hang reported in AI6 logs. Turn discovery combines supported selector variants in DOM order and collapses nested role wrappers. An ordinary follow-up in the same chat can complete using a recorded, timely Send/empty-composer/generation start/end sequence and a 20-second settled interval, even if visible user and assistant identities remain unchanged. The fallback requires a nonempty visible assistant turn, no conflicting new user message, no detected official error, and the exact submission route. It does not apply to starting prompts, missed generation cycles, or old saved submissions without timestamps. No unconfirmed Send is clicked twice. Manual retry/regenerate clicks stop the active run. Because this fallback relies on observed browser activity rather than verified new reply identity, it can mistake unrelated or failed generation for success if the site does not expose the error; it cannot guarantee confirmation. Usage/rate-limit stops, per-tab presets, and delays remain. After upgrading, if a legacy unverified run persists, inspect the actual latest reply, Stop, then Enable on that existing conversation. Live Firefox validation remains necessary.
-
-
-Version 8.12.0: adds a per-tab 20-minute recovery watchdog. While enabled, if no visible assistant-response progress is detected for 20 minutes, the extension opens a fresh conversation in the same tab and runs the saved starting prompt through the existing verified composer/send pipeline. Normal follow-ups resume after a verified completed response. The absolute deadline is saved with the active run; each attempt starts another 20-minute window. Failed navigation, a stalled starter, a stuck generation indicator, and an unconfirmed send can therefore recover without reclicking Send in the old conversation. Visible response progress resets the deadline, including while streaming. A response that produces no visible progress for 20 minutes can be abandoned even if the generation indicator is still active. A manual stop, detected service usage/rate limit, unexpected conversation navigation, or missing starting prompt stops recovery. Unknown drafts and attachments are preserved; a watchdog check defers for another 20 minutes if they are present. Existing storage keys, per-tab prompt assignments, temporary-chat mode and normal settling delays are retained. The old conversation is not deleted. The watchdog uses the existing content-script poller and wall-clock deadlines: a fully suspended tab, unavailable page or closed browser cannot execute recovery until the script runs again. Run the mocked regression tests with node tests/watchdog.test.cjs. Live Firefox validation is still required.
-
-
-Version 8.13.0: open Timing settings in the on-page Auto Continue panel after pressing Stop. All twelve adjustable workflow timings are in seconds. Each tab has its own session settings, preserved across reloads and same-tab rollovers; closing the tab or restarting the browser resets the timings. Save timings before enabling. Reset defaults fills the original values; click Save timings to apply. Invalid numbers and conflicting delays are rejected. Inactivity and failed-recovery retry intervals are independently configurable (both default to 1200 seconds). Other defaults: response settle 20, new-chat settle 15, before Send 10, full-chat settle 15, Send button timeout 90, verification timeout 180, insertion retry 15, route grace 60, evidence window 60, and page check interval 1. Internal diagnostic throttling, run freshness and manual/service-limit safeguards are not adjustable.
-
-Browser packages: run python3 scripts/package.py to create Firefox and Chromium ZIPs under dist/. The release workflow runs syntax checks and timing/watchdog regression tests, builds both ZIPs, and publishes them to a versioned GitHub Release on main. Firefox: use about:debugging#/runtime/this-firefox, Load Temporary Add-on, select the Firefox ZIP (or extracted manifest.json). Temporary add-ons disappear after browser restart; this package is not signed or published in the Firefox store. Chrome/Edge/Brave/Opera/Vivaldi: extract the Chromium ZIP, open your browser's extensions manager, enable Developer mode, choose Load unpacked, and select the extracted directory. These are development/sideload packages, not store-approved builds. No Safari package is provided. Live browser validation remains required.
-
-
-Version 8.13.1: fixes a regression where Firefox emitted a trusted beforeinput event synchronously during AutoContinue's own rich-text insertion and the manual-edit guard stopped the extension. The guard now ignores only insertText events within its own synchronous editor operation. Real manual edits, paste, cut, drop, manual Send and Stop are still protected. A stopped run cannot be recreated by the remainder of an insertion tick. If upgrading from the broken 8.13.0 run, clear the unsent draft on the blank new-chat page before enabling again, or verify and manually send it once and then enable in that conversation. Saved prompt and timing storage keys are unchanged. Eight mocked insertion regressions were added; live Firefox and Chromium validation remains required.
-
-
-Version 8.14.0: armed runs no longer disable themselves on recoverable errors. The new persisted retry state keeps checking at the configured failed-recovery interval (1200 seconds by default). Missing composers, stale same-tab saved runs, uncertain submissions, navigation failures, and unexpected script errors can recover in a fresh conversation using the saved per-tab starter. Settings initialization retries on temporary background/storage errors; polling is rescheduled even after a recovery UI error. Real manual edits, sends, retry actions and unexpected route changes park the run rather than turn it off; they protect the current draft and wait for an idle, visible empty composer. Unrelated drafts, attachments and active manual responses are preserved. A detected service usage or rate limit holds automation in the same conversation with no sends or rollover until the notice and error clear and an idle composer is available on the same route. Manual Stop (including ChatGPT's Stop generating control) still disables the run; unverified/other-tab state never auto-enables. Missing saved starting prompts require configuration before recovery can proceed. Browser suspension, closure or unavailable content scripts still prevent execution while unavailable. Timing settings, saved presets and per-tab assignments are unchanged. Automated recovery and insertion regressions run for both browser packages; live Firefox/Chromium validation is still required.
-
-
-Version 8.14.1: the floating Auto Continue panel is monitored for DOM detachment, document-root replacement and hidden/visibility style changes. The same host and shadow UI are restored without resetting prompts, count, listeners or active run. The normal polling loop also checks the panel as a fallback. This cannot restore an uninstalled/disabled extension, a missing content script, a fully suspended tab or a Firefox temporary add-on removed on browser restart. If the toolbar extension itself is missing, reinstall it; if the popup cannot connect to a ChatGPT page, refresh the page after loading the updated extension. Eight mocked panel checks were added. Live browser testing remains required.
-
-
-Version 8.15.0: explicitly enabled tabs have a browser-extension session lease in addition to the page run marker. If ChatGPT loses page state, the controller restores the armed state and conservatively retries using the saved per-tab prompt, retaining any known service-limit hold. An independent browser alarm checks enabled ChatGPT tabs every minute and reinjects missing content scripts without reloading pages or sending prompts itself. Explicit Stop invalidates the lease; stale checkpoints cannot revive it. The browser monitor requires alarms, scripting and host permissions restricted to chatgpt.com and chat.openai.com. No new website access or external data transfers are added. Browser session storage is not permanent across browser restarts, extension uninstall/reload or browser crashes; a discarded tab, unavailable page, missing permissions or fully suspended browser can delay or prevent execution. This release does not circumvent service usage limits or discard user drafts. Live browser verification remains required.
-
-Version 8.15.1: initialize the floating panel on completed ChatGPT page loads, tab activation, extension installation/update, browser startup and newly granted site permissions. The panel can appear while automation is disabled; these events do not arm a stopped or new tab. Access to ChatGPT must be granted in browser site permissions. No additional permissions are required beyond 8.15.0. Live browser validation remains required.
+TESTING
+Run node tests/timing.test.cjs, node tests/engine.test.cjs,
+node tests/panel.test.cjs, and node tests/lifecycle.test.cjs.
+Build with python3 scripts/package.py.
+The release workflow additionally loads the actual packaged Chromium
+extension with Playwright and the packaged Firefox add-on with Selenium.
+Both use a controlled offline ChatGPT-like page. Firefox integration is
+mandatory for publication; Chromium coverage is secondary and non-blocking. These tests verify browser integration, not compatibility
+with every live ChatGPT UI change. Live ChatGPT testing in Firefox
+remains required. No infinite-operation guarantee is possible if the browser
+or service is unavailable.

@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   package:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -17,23 +17,41 @@ jobs:
           node-version: '22'
       - name: Check scripts and run tests
         run: |
-          for f in timings.js background.js content.js popup.js; do node --check "$f"; done
+          for f in timings.js engine.js background.js content.js popup.js; do node --check "$f"; done
           node tests/timing.test.cjs
-          node tests/watchdog.test.cjs
-          node tests/insertion.test.cjs
+          node tests/engine.test.cjs
           node tests/panel.test.cjs
           node tests/lifecycle.test.cjs
-          node tests/restore.test.cjs
       - name: Package both browsers
         run: python3 scripts/package.py
+      - name: Install Firefox integration test dependency
+        run: |
+          python3 -m venv .firefox-test-env
+          .firefox-test-env/bin/pip install selenium==4.29.0
+          firefox --version
+      - name: Run real Firefox extension integration test
+        run: .firefox-test-env/bin/python tests/firefox.test.py
       - uses: actions/upload-artifact@v4
         with:
           name: browser-packages
           path: dist/*.zip
+  chromium-secondary:
+    # Optional compatibility coverage; never blocks the Firefox release.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 scripts/package.py
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/browser.test.cjs
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: package
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -52,4 +70,4 @@ jobs:
             echo "Release already exists; not replacing published assets."
             exit 0
           fi
-          gh release create "$tag" dist/*.zip --target "$GITHUB_SHA" --title "AutoContinue $tag" --notes "Separate Firefox and Chromium packages. Chromium supports Chrome, Edge, Brave, Opera and Vivaldi via unpacked installation. Firefox ZIP is for temporary add-on loading or signing; it is not a signed store release. Browser-specific live validation remains outstanding."
+          gh release create "$tag" dist/*.zip --target "$GITHUB_SHA" --title "AutoContinue $tag" --notes "Firefox is the primary tested release target. Chromium is a secondary compatibility package. Chromium supports Chrome, Edge, Brave, Opera and Vivaldi via unpacked installation. Firefox ZIP is for temporary add-on loading or signing; it is not a signed store release. Browser-specific live validation remains outstanding."
