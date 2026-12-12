@@ -109,7 +109,7 @@
     if (reason) {
       if (reason !== draftProblem) record(`Draft verification: ${reason}; expectedChars=${clean(prompt).length}; actualChars=${draftVal(e).length}; editorReplaced=${!!e && e !== draft}`);
       draftProblem = reason; draftVerifiedSince = null;
-      if (otherPreset) { stop('Stopped: different agent preset detected; draft preserved'); return false; }
+      if (otherPreset) { pauseRecovery('Different agent preset detected; draft preserved'); return false; }
       if (now >= deadline) { warnWait(now, `Composer still unverified: ${reason}; draft preserved`); return false; }
       show(`Waiting for composer verification: ${reason}`); return false;
     }
@@ -288,7 +288,7 @@
   syncControls();
   const diagnostics = shadow.querySelector('#diagnostics');
   shadow.querySelector('#copylog').addEventListener('click', async () => {
-    const report = ['Auto Continue v8.13.1', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
+    const report = ['Auto Continue v8.14.0', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
     diagnostics.value = report;
     try { await navigator.clipboard.writeText(report); } catch (_) { diagnostics.focus(); diagnostics.select(); }
   });
@@ -336,14 +336,22 @@
     try { pending = JSON.parse(sessionStorage.getItem(markerKey) || 'null'); } catch (_) {}
     if (!pending) return;
     const current = canonicalPath(location.pathname);
-    if (!Number.isFinite(pending.updated) || Date.now() - pending.updated > 24 * 60 * 60 * 1000) return stop('Stopped: saved run is stale');
+
     const retryNavigation = pending.stage === 'opening' && pending.recoveryFrom === current && current !== '/';
-    if (pending.tabId !== tabId || !['opening','prepared','submitted','accepted','watch'].includes(pending.stage) ||
-        (typeof pending.path !== 'string' || (!retryNavigation && !routeAllowed(pending,pending.path,current,Date.now(),busy(),turn('user'))))) {
-      clearMarker(); show('Stopped: saved run belongs to a different tab or conversation'); return;
+    // Never enable a duplicated tab or unrecognized saved state.
+    if (pending.tabId !== tabId || !['opening','prepared','submitted','accepted','watch','retry'].includes(pending.stage)) {
+      clearMarker(); show('Off: saved run ownership could not be verified'); return;
     }
+    handoff = pending; enabled = true; count = Number(pending.count) || 0; path = pending.serviceHold ? pending.path : current;
+    if (pending.stage === 'retry') {
+      phase = 'retry'; show('Paused: '+(pending.retryReason || 'recovery pending')+'; retry armed'); return;
+    }
+    if (!Number.isFinite(pending.updated) || Date.now() - pending.updated > 24 * 60 * 60 * 1000)
+      return pauseRecovery('Saved run is stale; rebuilding safely');
+    if (typeof pending.path !== 'string' || (!retryNavigation && !routeAllowed(pending,pending.path,current,Date.now(),busy(),turn('user'))))
+      return pauseRecovery('Conversation changed; waiting to recover safely');
     if ((pending.stage === 'opening' || pending.starter) && (typeof pending.starterText !== 'string' || !pending.starterText || pending.starterText !== startingPrompt || pending.starterPreset !== selectedPreset)) {
-      return stop('Stopped: saved rollover prompt does not match this tab');
+      return pauseRecovery('Saved rollover prompt does not match this tab');
     }
     handoff = pending; enabled = true; count = Number(pending.count) || 0;
     if (!Number.isFinite(pending.watchdogAt)) saveMarker({watchdogAt:Date.now() + ms(pending.recoveryPending ? 'recoveryRetry' : 'watchdog')});
@@ -354,12 +362,12 @@
       show('New chat navigation pending; watchdog armed');
     } else if (pending.stage === 'opening') {
       readySince = null;
-      if (!startingPrompt) return stop('Starting prompt missing');
+      if (!startingPrompt) return pauseRecovery('Starting prompt missing');
       phase = 'opening'; prompt = pending.starterText; deadline = Date.now() + ms('verify');
       show('New chat opened; preparing starting prompt');
     } else if (pending.stage === 'prepared') {
       prompt = pending.starter ? pending.starterText : followup;
-      if (pending.expected !== normalize(prompt) || !pending.baseline || !pending.userBaseline) return stop('Stopped: prepared prompt identity could not be restored');
+      if (pending.expected !== normalize(prompt) || !pending.baseline || !pending.userBaseline) return pauseRecovery('Prepared prompt identity could not be restored');
       insertedBaseline = {a:pending.baseline,u:pending.userBaseline};
       phase = 'inserted'; draft = null; draftVerifiedSince = null; draftProblem = null; liveInserted = false; observedDraft = null;
       deadline = Date.now() + ms('sendReady');
@@ -416,8 +424,8 @@
   function rollover(e, recovery = false) {
     if (!settingsReady) return show('Loading new chat settings');
     if (savingPrompt) return show('Saving new chat settings');
-    if (dirty) return stop('Stopped: save the selected prompt before rollover');
-    if (!startingPrompt.trim()) return stop('Recovery needs a saved starting prompt; save one, then Enable');
+    if (dirty) return pauseRecovery('Save the selected prompt before rollover');
+    if (!startingPrompt.trim()) return pauseRecovery('Recovery needs a saved starting prompt');
     if (!recovery && handoff?.recoveryPending) return show('New chat still blocked; waiting for recovery watchdog');
     // Only discard a verified extension-owned draft; never discard user work.
     const currentDraft = normalize(draftVal(e));
@@ -430,7 +438,7 @@
         saveMarker({watchdogAt:Date.now() + ms('recoveryRetry')});
         return show('Watchdog deferred: existing draft or attachment preserved');
       }
-      return stop('Chat full: existing draft or attachment preserved');
+      return pauseRecovery('Chat full: existing draft or attachment preserved');
     }
     try {
       const next = new URL('/', location.origin);
@@ -449,7 +457,7 @@
     } catch (err) {
       if (phase === 'navigating' && handoff?.recoveryPending) {
         show('New chat navigation failed; retry in ' + duration('recoveryRetry'));
-      } else stop('Could not save new chat recovery state: ' + err.message);
+      } else pauseRecovery('Could not save new chat recovery state: ' + err.message);
     }
   }
   function show(s) {
@@ -461,6 +469,29 @@
     if (now - lastWarningAt >= 60000) { record('Still waiting: ' + message); lastWarningAt = now; }
     show('Paused: ' + message);
   }
+  // A fault is not an instruction to disable. Park the run without submitting
+  // anything, then recheck on the configured recovery interval.
+  function pauseRecovery(reason) {
+    if (!enabled) return;
+    phase = 'retry';
+    const now = Date.now();
+    const retryAt = handoff?.stage === 'retry' && Number.isFinite(handoff.watchdogAt) && handoff.watchdogAt > now
+      ? handoff.watchdogAt : now + ms('recoveryRetry');
+    const next = {stage:'retry',path:handoff?.serviceHold ? handoff.path : canonicalPath(location.pathname),count,retryReason:reason,
+      watchdogAt:retryAt,starter:false,starterText:null,starterPreset:null,expected:null,
+      baseline:null,userBaseline:null,acceptedUser:null,recoveryFrom:null,recoveryDraft:null};
+    // Keep an in-memory deadline even when session storage is temporarily failing.
+    try { saveMarker(next); } catch (_) { handoff = {...handoff,...next,tabId,updated:now}; }
+    show('Paused: '+reason+'; retry armed');
+  }
+  function retryPaused(now,e,working) {
+    if (!watchdogDue(handoff,now)) return;
+    if (working || !startingPrompt.trim() || (e && (draftVal(e) || hasAttachment(e)))) {
+      saveMarker({watchdogAt:now + ms('recoveryRetry')});
+      return show('Paused: waiting for safe recovery (draft, active response, or missing prompt); retry armed');
+    }
+    rollover(e,true);
+  }
   function stop(s = 'Off') { startupStopped = true; enabled = false; try { clearMarker(); } catch (_) {} show(s); }
   function arm() {
     if (enabled) return;
@@ -471,7 +502,10 @@
     // Existing conversations resume instead of receiving a duplicate onboarding prompt.
     if (current === '/' && !startingPrompt.trim()) return show('Save a starting prompt or select a saved preset before enabling a new chat');
     const e = editor();
-    if (current === '/' && e && (draftVal(e) || hasAttachment(e))) return show('Paused: existing draft or attachment preserved; clear it before enabling');
+    if (current === '/' && e && (draftVal(e) || hasAttachment(e))) {
+      startupStopped = false; enabled = true; count = 0; clearMarker();
+      return pauseRecovery('Existing draft or attachment preserved');
+    }
     try {
       startupStopped = false; routeHoldSince = null; insertRetryAt = lastWarningAt = 0; readySince = fullSince = null; readyEditor = null; clearMarker(); enabled = true; prompt = followup; rolledAt = 0; noticeAt = 0; count = 0; path = current; phase = 'watch'; last = turn('assistant'); quiet = Date.now(); sawBusy = busy(); draft = null;
       if (current === '/') {
@@ -481,7 +515,7 @@
       } else {
         saveMarker({stage:'watch',path,count,rolledAt,watchdogProgress:signature(last)}); show('Looking for a finished response');
       }
-    } catch (err) { stop('Could not enable: ' + err.message); }
+    } catch (err) { enabled = true; pauseRecovery('Could not enable: ' + err.message); }
   }
   toggle.addEventListener('click', () => enabled ? stop() : arm());
   // Firefox can emit a trusted beforeinput during our synchronous execCommand.
@@ -503,7 +537,7 @@
   }
   function insertIntoEditor(e) {
     e.focus();
-    if (!enabled || document.activeElement !== e || draftVal(e) || hasAttachment(e)) return false;
+    if (!enabled || phase === 'retry' || document.activeElement !== e || draftVal(e) || hasAttachment(e)) return false;
     if (e instanceof HTMLTextAreaElement || e instanceof HTMLInputElement) {
       const proto = e instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto,'value').set.call(e,prompt);
@@ -550,9 +584,26 @@
     const checkedNotice = now - noticeAt >= ms('poll');
     const limit = checkedNotice ? notice() : '';
     if (checkedNotice) noticeAt = now;
-    if (limit === 'usage') return stop('Usage or rate limit reached');
+    if (limit === 'usage') {
+      // Keep the same conversation and do not submit or navigate around limits.
+      if (!handoff?.serviceHold) saveMarker({serviceHold:true});
+      return show('Paused: usage or rate limit reached; waiting for service availability');
+    }
+    if (handoff?.serviceHold) {
+      if (!checkedNotice) return;
+      // A missing composer or a changed route is not evidence the limit cleared.
+      if (!e || current !== handoff.path || working || submissionErrorVisible())
+        return show('Paused: waiting for service availability');
+      // Resume the same state only after the notice clears; never trigger an immediate rollover.
+      saveMarker({serviceHold:false,watchdogAt:now + ms(handoff.stage === 'retry' ? 'recoveryRetry' : 'watchdog')});
+      show('Service notice cleared; monitoring current conversation');
+    }
+    if (phase === 'retry') {
+      if (checkedNotice) retryPaused(now,e,working);
+      return;
+    }
     if (phase === 'navigating') {
-      if (current !== '/' && current !== handoff?.recoveryFrom) return stop('Stopped: conversation changed');
+      if (current !== '/' && current !== handoff?.recoveryFrom) return pauseRecovery('Conversation changed');
       if (checkedNotice && watchdog(now,e)) return;
       if (now - navigateAt > ms('verify')) warnWait(now,'new chat navigation pending; watchdog will retry');
       return;
@@ -568,7 +619,7 @@
           return warnWait(now,'starter route settling; waiting for conversation identity');
         }
         record(`Unexpected route: ${routeKind(path)} -> ${routeKind(current)}; stage=${handoff?.stage}; starter=${!!handoff?.starter}`);
-        return stop('Stopped: conversation changed');
+        return pauseRecovery('Conversation changed');
       }
       const previous = routeKind(path);
       path = current; saveMarker({path});
@@ -607,7 +658,7 @@
       if (now - readySince < ms('newChatSettle')) return show('New chat settling (' + duration('newChatSettle') + ')');
       if (now < insertRetryAt) return;
       const inserted = insert(e);
-      if (!enabled) return; // A genuine stop during insertion must not recreate a run.
+      if (!enabled || phase === 'retry') return; // Do not recreate a parked run.
       if (!inserted) { insertRetryAt = now + ms('insertRetry'); return warnWait(now,'composer not focused; will recheck in ' + duration('insertRetry')); }
       saveMarker({recoveryDraft:null,recoveryFrom:null});
       if (beginInserted(editor() || e,a,u,now)) show('Starting prompt entered; finding Send');
@@ -615,7 +666,7 @@
     }
     if (['recover','confirm','await'].includes(phase)) {
       const run = handoff;
-      if (!run || !['submitted','accepted'].includes(run.stage)) return stop('Missing submitted-message state');
+      if (!run || !['submitted','accepted'].includes(run.stage)) return pauseRecovery('Missing submitted-message state');
       const recovered = phase === 'recover';
       const emptyComposer = !!e && !draftVal(e) && !hasAttachment(e);
       const observation = {};
@@ -655,7 +706,7 @@
         phase = 'await'; prompt = followup;
         const stored = handoff.acceptedUser;
         // Different stable message IDs indicate a new user submission, not a text-format change.
-        if (stored?.id && u.id && stored.id !== u.id && !match && !starterTurn) return stop('Stopped: a different user message appeared');
+        if (stored?.id && u.id && stored.id !== u.id && !match && !starterTurn) return pauseRecovery('A different user message appeared');
         if ((fresh || fallback) && settled && emptyComposer) {
           if (handoff.starter && path === '/' && new URLSearchParams(location.search).get('temporary-chat') !== 'true') {
             if (now - handoff.sentAt > ms('watchdog')) return warnWait(now,'new conversation URL not assigned; reply preserved');
@@ -693,7 +744,7 @@
       if (b) {
         before = { assistant: a, user: u }; phase = 'confirm'; deadline = now + ms('verify'); sendTime = now;
         const isStarter = handoff?.stage === 'prepared' && handoff.starter === true;
-        if (isStarter && (a.e || u.e || path !== '/' || prompt !== handoff.starterText || prompt !== startingPrompt || handoff.starterPreset !== selectedPreset)) return stop('Stopped: new chat or starter identity changed');
+        if (isStarter && (a.e || u.e || path !== '/' || prompt !== handoff.starterText || prompt !== startingPrompt || handoff.starterPreset !== selectedPreset)) return pauseRecovery('New chat or starter identity changed');
         saveMarker({stage:'submitted', path, count, sentAt:now, starter:isStarter, acceptedUser:null, expected:normalize(prompt), observedExpected:isStarter ? observedDraft : null, baseline:signature(a), userBaseline:signature(u), submitPath:path, generationSeen:false,generationStartedAt:null,generationEndedAt:null,composerCleared:false,composerClearedAt:null,confirmation:null});
         show(isStarter ? 'Submitting starting prompt' : 'Submitting follow-up'); b.click();
       } else if (now > deadline) warnWait(now,'Send button not ready; draft preserved');
@@ -708,7 +759,7 @@
     if (hasAttachment(e)) return show('Paused: attachment present');
     if (now < insertRetryAt) return;
     const inserted = insert(e);
-    if (!enabled) return;
+    if (!enabled || phase === 'retry') return;
     if (!inserted) { insertRetryAt = now + ms('insertRetry'); return warnWait(now,'composer not focused; will recheck in ' + duration('insertRetry')); }
     if (beginInserted(editor() || e,a,u,now)) show('Prompt entered; finding Send');
   }
@@ -716,22 +767,22 @@
     document.addEventListener(type, event => {
       if (!enabled || !event.isTrusted || isOwnInsertionEvent(event)) return;
       const e = editor();
-      if (e && (event.target === e || e.contains(event.target))) stop('Stopped: manual composer edit; draft preserved');
+      if (e && (event.target === e || e.contains(event.target))) pauseRecovery('Manual composer edit; draft preserved');
     },true);
   }
   document.addEventListener('click', e => {
     if (!enabled || !e.isTrusted || !(e.target instanceof Element)) return;
     if (e.target.closest(STOP)) return stop('Stopped manually');
-    if (e.target.closest(SEND)) return stop('Stopped: manual send');
-    if (['confirm','recover','await'].includes(phase) && e.target.closest('button[data-testid*="regenerate" i], button[aria-label*="regenerate" i], button[aria-label*="try again" i], button[aria-label*="retry" i], button[data-testid*="retry" i]')) return stop('Stopped: manual retry or regeneration');
+    if (e.target.closest(SEND)) return pauseRecovery('Manual send; waiting for safe recovery');
+    if (['confirm','recover','await'].includes(phase) && e.target.closest('button[data-testid*="regenerate" i], button[aria-label*="regenerate" i], button[aria-label*="try again" i], button[aria-label*="retry" i], button[data-testid*="retry" i]')) return pauseRecovery('Manual retry or regeneration');
     const link = e.target.closest('a[href]');
     if (link) {
       const url = new URL(link.href,location.href);
-      if (url.origin === location.origin && (chatPath(url.pathname) || canonicalPath(url.pathname) === '/') && canonicalPath(url.pathname) !== path) stop('Stopped: manual conversation navigation');
+      if (url.origin === location.origin && (chatPath(url.pathname) || canonicalPath(url.pathname) === '/') && canonicalPath(url.pathname) !== path) pauseRecovery('Manual conversation navigation');
     }
   },true);
   function poll() {
-    try { tick(); } catch(e) { stop('Error: ' + e.message); }
+    try { tick(); } catch(e) { pauseRecovery('Error: ' + e.message); }
     setTimeout(poll,ms('poll'));
   }
   setTimeout(poll,ms('poll'));
