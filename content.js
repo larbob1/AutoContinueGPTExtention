@@ -9,7 +9,9 @@
   const canonicalPath = p => p.replace(/\/+$/, '') || '/';
   const chatPath = p => /^\/(?:c|uc)\/[^/]+$/.test(canonicalPath(p));
   const routeKind = p => canonicalPath(p) === '/' ? 'home' : chatPath(p) ? 'chat' : 'other';
-  const STARTER_ROUTE_GRACE = 60000;
+  let timings = AutoContinueTiming.defaults();
+  const ms = key => timings[key] * 1000;
+  const duration = key => timings[key] + ' seconds';
   // A first submission can have several router updates before its URL stabilizes.
   function routeAllowed(run, from, to, now, working, user) {
     from = canonicalPath(from); to = canonicalPath(to);
@@ -20,22 +22,13 @@
     if (acceptedConflict) return false;
     if (from === '/' && chatPath(to)) return true;
     if (sameAcceptedUser && chatPath(from) && (chatPath(to) || to === '/')) return true;
-    return (run.stage === 'submitted' || sameAcceptedUser) && Number.isFinite(run.sentAt) && now >= run.sentAt && now - run.sentAt <= STARTER_ROUTE_GRACE &&
+    return (run.stage === 'submitted' || sameAcceptedUser) && Number.isFinite(run.sentAt) && now >= run.sentAt && now - run.sentAt <= ms('routeGrace') &&
       chatPath(from) && (chatPath(to) || to === '/') && (working || run.generationSeen === true);
   }
-  const SETTLE = 20000;
-  const OPEN_SETTLE = 15000;
-  const INSERT_SETTLE = 10000;
-  const ROLLOVER_SETTLE = 15000;
-  const SEND_READY_TIMEOUT = 90000;
   let readyEditor = null, readySince = null, fullSince = null, insertedAt = 0, navigateAt = 0, insertedBaseline = null, draftVerifiedSince = null, draftProblem = null, liveInserted = false, observedDraft = null;
-  const WATCHDOG_INTERVAL = 20 * 60 * 1000;
-  const RESPONSE_TIMEOUT = WATCHDOG_INTERVAL;
   // Absolute deadlines survive reloads and delayed background-tab polling.
   const watchdogDue = (run, now) => Number.isFinite(run?.watchdogAt) && now >= run.watchdogAt;
-  const RETRY_DELAY = 15000;
   let insertRetryAt = 0, routeHoldSince = null, lastWarningAt = 0;
-  const VERIFY_TIMEOUT = 180000;
   let tabId = null, log = [], lastBusy = false;
   const logKey = 'auto-continue-v83-diagnostics';
   const normalize = t => clean(t || '').replace(/\s+/g,' ');
@@ -90,7 +83,7 @@
   function beginInserted(e, a, u, now) {
     draft = e; insertedAt = now; draftVerifiedSince = now; draftProblem = null; liveInserted = true; observedDraft = normalize(prompt);
     insertedBaseline = {a:signature(a),u:signature(u)};
-    phase = 'inserted'; deadline = now + SEND_READY_TIMEOUT;
+    phase = 'inserted'; deadline = now + ms('sendReady');
     const starter = handoff?.stage === 'opening';
     saveMarker({stage:'prepared',path,count,starter,expected:normalize(prompt),baseline:insertedBaseline.a,userBaseline:insertedBaseline.u,acceptedUser:null,sentAt:null});
   }
@@ -158,9 +151,9 @@
       Number.isFinite(r.sentAt) && r.baseline?.n > 0 && r.userBaseline?.n > 0 &&
       r.generationSeen === true && r.composerCleared === true && validTime(r.generationStartedAt) &&
       validTime(r.composerClearedAt) && validTime(r.generationEndedAt) &&
-      r.generationStartedAt - r.sentAt <= 60000 && r.composerClearedAt - r.sentAt <= 60000 &&
+      r.generationStartedAt - r.sentAt <= ms('evidenceGrace') && r.composerClearedAt - r.sentAt <= ms('evidenceGrace') &&
       r.generationEndedAt > r.generationStartedAt && r.composerClearedAt <= r.generationEndedAt &&
-      now - r.generationEndedAt >= SETTLE && !working && emptyComposer && settled &&
+      now - r.generationEndedAt >= ms('responseSettle') && !working && emptyComposer && settled &&
       (!newUser || match) && assistantVisible && !errorVisible;
   }
   function submissionErrorVisible() {
@@ -173,7 +166,7 @@
   const host = document.createElement('div'); host.id = 'auto-continue-v8';
   host.style.cssText = 'position:fixed;right:14px;top:76px;z-index:2147483647;';
   const shadow = host.attachShadow({mode:'open'});
-  shadow.innerHTML = `<style>:host{all:initial}div{font:12px system-ui,sans-serif;background:#222;color:#fff;padding:9px 11px;border-radius:9px;box-shadow:0 2px 12px #0005;max-width:300px}button{font:inherit;border:0;border-radius:5px;padding:5px 10px;cursor:pointer;background:#fff;color:#222;margin-left:8px}p{margin:6px 0 0;overflow-wrap:anywhere}details{margin-top:7px}summary{cursor:pointer}select{box-sizing:border-box;width:100%;margin-top:6px;font:inherit;padding:5px}textarea{box-sizing:border-box;width:100%;min-width:230px;min-height:76px;margin-top:6px;font:inherit;color:#222;background:#fff;border-radius:4px;padding:5px;resize:vertical}input{box-sizing:border-box;width:100%;margin-top:6px;font:inherit;padding:5px;color:#222;background:#fff;border-radius:4px}button:disabled{opacity:.5;cursor:default}.actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}.actions button{margin:0}small{display:block;margin-top:4px;color:#ddd}</style><div><strong>Auto Continue</strong><button type="button">Enable</button><p role="status">Off</p><details><summary>New chat settings</summary><label>Saved agent presets<select id="preset"><option value="custom">Custom prompt</option></select></label><label>Preset name<input id="preset-name" maxlength="100" placeholder="Name your agent"></label><label>Starting prompt<textarea placeholder="Enter your agent’s starting prompt"></textarea></label><section class="actions"><button type="button" id="create" disabled>Save new preset</button><button type="button" id="update" disabled>Update preset</button><button type="button" id="delete" disabled>Delete preset</button></section><small id="library-status" role="status">Loading preset library…</small><section class="actions"><button type="button" id="save" disabled>Save to this tab</button><button type="button" id="revert" disabled>Restore tab prompt</button></section><small id="saved">Loading this tab’s settings…</small></details><details><summary>Diagnostics</summary><button type="button" id="copylog">Copy diagnostic log</button><textarea id="diagnostics" readonly aria-label="Diagnostic log"></textarea></details></div>`;
+  shadow.innerHTML = `<style>:host{all:initial}div{font:12px system-ui,sans-serif;background:#222;color:#fff;padding:9px 11px;border-radius:9px;box-shadow:0 2px 12px #0005;max-width:300px}button{font:inherit;border:0;border-radius:5px;padding:5px 10px;cursor:pointer;background:#fff;color:#222;margin-left:8px}p{margin:6px 0 0;overflow-wrap:anywhere}details{margin-top:7px}summary{cursor:pointer}select{box-sizing:border-box;width:100%;margin-top:6px;font:inherit;padding:5px}textarea{box-sizing:border-box;width:100%;min-width:230px;min-height:76px;margin-top:6px;font:inherit;color:#222;background:#fff;border-radius:4px;padding:5px;resize:vertical}input{box-sizing:border-box;width:100%;margin-top:6px;font:inherit;padding:5px;color:#222;background:#fff;border-radius:4px}button:disabled{opacity:.5;cursor:default}.actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}.actions button{margin:0}small{display:block;margin-top:4px;color:#ddd}</style><div><strong>Auto Continue</strong><button type="button">Enable</button><p role="status">Off</p><details><summary>New chat settings</summary><label>Saved agent presets<select id="preset"><option value="custom">Custom prompt</option></select></label><label>Preset name<input id="preset-name" maxlength="100" placeholder="Name your agent"></label><label>Starting prompt<textarea placeholder="Enter your agent’s starting prompt"></textarea></label><section class="actions"><button type="button" id="create" disabled>Save new preset</button><button type="button" id="update" disabled>Update preset</button><button type="button" id="delete" disabled>Delete preset</button></section><small id="library-status" role="status">Loading preset library…</small><section class="actions"><button type="button" id="save" disabled>Save to this tab</button><button type="button" id="revert" disabled>Restore tab prompt</button></section><small id="saved">Loading this tab’s settings…</small></details><details id="timing-settings"><summary>Timing settings</summary><small>All values are in seconds (1200 = 20 minutes). Stop AutoContinue before editing. Settings apply only to this tab.</small><section id="timing-fields"></section><section class="actions"><button type="button" id="timing-save" disabled>Save timings</button><button type="button" id="timing-reset" disabled>Reset defaults</button><button type="button" id="timing-revert" disabled>Discard edits</button></section><small id="timing-status" role="status">Loading timings…</small></details><details><summary>Diagnostics</summary><button type="button" id="copylog">Copy diagnostic log</button><textarea id="diagnostics" readonly aria-label="Diagnostic log"></textarea></details></div>`;
   document.documentElement.append(host);
   const toggle = shadow.querySelector('button'), info = shadow.querySelector('p');
   const input = shadow.querySelector('textarea'), saved = shadow.querySelector('#saved');
@@ -183,6 +176,43 @@
   const createButton = shadow.querySelector('#create'), updateButton = shadow.querySelector('#update');
   const deleteButton = shadow.querySelector('#delete'), revertButton = shadow.querySelector('#revert');
   const libraryStatus = shadow.querySelector('#library-status');
+  let timingDirty = false, savingTimings = false;
+  const timingInputs = {};
+  const timingSave = shadow.querySelector('#timing-save'), timingReset = shadow.querySelector('#timing-reset');
+  const timingRevert = shadow.querySelector('#timing-revert'), timingStatus = shadow.querySelector('#timing-status');
+  for (const [key,label,,min,max] of AutoContinueTiming.fields) {
+    const wrapper = document.createElement('label');
+    wrapper.style.display = 'block'; wrapper.style.marginTop = '6px';
+    wrapper.textContent = label + ' (s)';
+    const field = document.createElement('input');
+    field.type = 'number'; field.min = min; field.max = max; field.step = '1'; field.required = true;
+    field.value = timings[key]; field.disabled = true; timingInputs[key] = field;
+    field.addEventListener('input', markTimingsDirty);
+    wrapper.append(field); shadow.querySelector('#timing-fields').append(wrapper);
+  }
+  function loadTimings(values = timings) {
+    for (const [key,field] of Object.entries(timingInputs)) field.value = values[key];
+    markTimingsDirty();
+  }
+  function markTimingsDirty() {
+    timingDirty = Object.entries(timingInputs).some(([key,field]) => field.valueAsNumber !== timings[key]);
+    timingStatus.textContent = timingDirty ? 'Unsaved timing changes. Click Save timings.' : 'Saved for this tab.';
+    syncControls();
+  }
+  timingReset.addEventListener('click', () => loadTimings(AutoContinueTiming.defaults()));
+  timingRevert.addEventListener('click', () => loadTimings());
+  timingSave.addEventListener('click', async () => {
+    if (!settingsReady || enabled || savingTimings || !timingDirty) return;
+    savingTimings = true; syncControls();
+    try {
+      const next = AutoContinueTiming.validate(Object.fromEntries(Object.entries(timingInputs).map(([key,field]) => [key,field.valueAsNumber])));
+      const result = await api.runtime.sendMessage({type:'tab-timing-set',tabId,timings:next});
+      if (result.tabId !== tabId) throw new Error('Timing settings tab mismatch.');
+      timings = AutoContinueTiming.validate(result.timings);
+      loadTimings(); record('Timing settings saved');
+    } catch (err) { timingStatus.textContent = 'Could not save timings: ' + err.message; }
+    finally { savingTimings = false; syncControls(); }
+  });
   const selectedItem = () => presets.find(x => x.id === picker.value);
   function renderLibrary(library, preferred = picker.value) {
     if (!Array.isArray(library?.items) || !Number.isSafeInteger(library.revision) || library.revision < libraryRevision) return;
@@ -251,7 +281,7 @@
   syncControls();
   const diagnostics = shadow.querySelector('#diagnostics');
   shadow.querySelector('#copylog').addEventListener('click', async () => {
-    const report = ['Auto Continue v8.11', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
+    const report = ['Auto Continue v8.13', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
     diagnostics.value = report;
     try { await navigator.clipboard.writeText(report); } catch (_) { diagnostics.focus(); diagnostics.select(); }
   });
@@ -273,7 +303,10 @@
     finally { savingPrompt = false; syncControls(); }
   });
   function syncControls() {
-    const locked = !settingsReady || enabled || savingPrompt;
+    const locked = !settingsReady || enabled || savingPrompt || savingTimings;
+    for (const field of Object.values(timingInputs)) field.disabled = locked;
+    timingSave.disabled = timingRevert.disabled = locked || !timingDirty;
+    timingReset.disabled = locked;
     picker.disabled = input.disabled = name.disabled = saveButton.disabled = revertButton.disabled = locked;
     const valid = !!name.value.trim() && !!input.value.trim();
     createButton.disabled = locked || !valid;
@@ -286,8 +319,8 @@
   }
   function saveMarker(update) {
     const now = Date.now();
-    const next = { watchdogAt:now + WATCHDOG_INTERVAL, ...handoff, ...update, tabId, updated:now };
-    if (!Number.isFinite(next.watchdogAt)) next.watchdogAt = now + WATCHDOG_INTERVAL;
+    const next = { watchdogAt:now + ms('watchdog'), ...handoff, ...update, tabId, updated:now };
+    if (!Number.isFinite(next.watchdogAt)) next.watchdogAt = now + ms('watchdog');
     sessionStorage.setItem(markerKey, JSON.stringify(next));
     handoff = next;
   }
@@ -306,7 +339,7 @@
       return stop('Stopped: saved rollover prompt does not match this tab');
     }
     handoff = pending; enabled = true; count = Number(pending.count) || 0;
-    if (!Number.isFinite(pending.watchdogAt)) saveMarker({watchdogAt:Date.now() + WATCHDOG_INTERVAL});
+    if (!Number.isFinite(pending.watchdogAt)) saveMarker({watchdogAt:Date.now() + ms(pending.recoveryPending ? 'recoveryRetry' : 'watchdog')});
     if (!retryNavigation && pending.path !== current) saveMarker({path:current});
     rolledAt = pending.rolledAt || 0; path = current; quiet = Date.now(); last = turn('assistant'); sawBusy = false; noticeAt = 0;
     if (retryNavigation) {
@@ -315,33 +348,35 @@
     } else if (pending.stage === 'opening') {
       readySince = null;
       if (!startingPrompt) return stop('Starting prompt missing');
-      phase = 'opening'; prompt = pending.starterText; deadline = Date.now() + VERIFY_TIMEOUT;
+      phase = 'opening'; prompt = pending.starterText; deadline = Date.now() + ms('verify');
       show('New chat opened; preparing starting prompt');
     } else if (pending.stage === 'prepared') {
       prompt = pending.starter ? pending.starterText : followup;
       if (pending.expected !== normalize(prompt) || !pending.baseline || !pending.userBaseline) return stop('Stopped: prepared prompt identity could not be restored');
       insertedBaseline = {a:pending.baseline,u:pending.userBaseline};
       phase = 'inserted'; draft = null; draftVerifiedSince = null; draftProblem = null; liveInserted = false; observedDraft = null;
-      deadline = Date.now() + SEND_READY_TIMEOUT;
+      deadline = Date.now() + ms('sendReady');
       show('Restored prepared draft; verifying before Send');
     } else if (pending.stage === 'watch') {
       phase = 'watch'; prompt = followup; show('Restored active run; checking response');
     } else {
-      phase = 'recover'; prompt = followup; deadline = Date.now() + VERIFY_TIMEOUT;
+      phase = 'recover'; prompt = followup; deadline = Date.now() + ms('verify');
       sendTime = pending.sentAt || Date.now();
       show('Restoring submitted message; checking conversation');
     }
   }
   (async () => {
     try {
-      const [result,library] = await Promise.all([api.runtime.sendMessage({type:'tab-prompt-get'}),api.runtime.sendMessage({type:'preset-list'})]);
+      const [result,library,timingResult] = await Promise.all([api.runtime.sendMessage({type:'tab-prompt-get'}),api.runtime.sendMessage({type:'preset-list'}),api.runtime.sendMessage({type:'tab-timing-get'})]);
       renderLibrary(library);
       tabId = result.tabId;
       if (!Number.isInteger(tabId)) throw new Error('Missing browser tab ID');
       try { const old = JSON.parse(sessionStorage.getItem(logKey) || 'null'); if (old?.tabId === tabId) log = old.log || []; } catch (_) {}
       startingPrompt = typeof result.value === 'string' ? result.value : '';
       selectedPreset = result.preset;
-      loadTab();
+      if (timingResult.tabId !== tabId) throw new Error('Timing settings tab mismatch.');
+      timings = AutoContinueTiming.validate(timingResult.timings);
+      loadTimings(); loadTab();
       settingsReady = true; syncControls();
       if (!startupStopped) restore(); else clearMarker();
     } catch (err) { saved.textContent = 'Tab settings unavailable: ' + err.message; show('Off: could not restore tab settings'); }
@@ -376,7 +411,7 @@
     if (savingPrompt) return show('Saving new chat settings');
     if (dirty) return stop('Stopped: save the selected prompt before rollover');
     if (!startingPrompt.trim()) return stop('Recovery needs a saved starting prompt; save one, then Enable');
-    if (!recovery && handoff?.recoveryPending) return show('New chat still blocked; waiting for 20-minute watchdog');
+    if (!recovery && handoff?.recoveryPending) return show('New chat still blocked; waiting for recovery watchdog');
     // Only discard a verified extension-owned draft; never discard user work.
     const currentDraft = normalize(draftVal(e));
     const ownedDraft = !!currentDraft && (
@@ -385,7 +420,7 @@
         currentDraft === handoff.recoveryDraft));
     if (e && (hasAttachment(e) || (draftVal(e) && !ownedDraft))) {
       if (recovery) {
-        saveMarker({watchdogAt:Date.now() + WATCHDOG_INTERVAL});
+        saveMarker({watchdogAt:Date.now() + ms('recoveryRetry')});
         return show('Watchdog deferred: existing draft or attachment preserved');
       }
       return stop('Chat full: existing draft or attachment preserved');
@@ -395,18 +430,18 @@
       if (new URLSearchParams(location.search).get('temporary-chat') === 'true') next.searchParams.set('temporary-chat','true');
       const now = Date.now();
       rolledAt = now;
-      saveMarker({rolledAt:now, watchdogAt:now + WATCHDOG_INTERVAL, recoveryPending:true,
+      saveMarker({rolledAt:now, watchdogAt:now + ms('recoveryRetry'), recoveryPending:true,
         recoveryFrom:canonicalPath(location.pathname), recoveryDraft:ownedDraft ? currentDraft : null, count, stage:'opening', path:'/', starter:false,
         starterText:startingPrompt, starterPreset:selectedPreset, expected:null, baseline:null,
         userBaseline:null, sentAt:null, acceptedUser:null, observedExpected:null,
         generationSeen:false, generationStartedAt:null, generationEndedAt:null,
         composerCleared:false, composerClearedAt:null, confirmation:null, watchdogProgress:null});
       phase = 'navigating'; navigateAt = now;
-      show(recovery ? 'Watchdog: 20 minutes without a response; opening new chat' : 'Chat full; opening a new chat');
+      show(recovery ? 'Watchdog: inactivity deadline reached; opening new chat' : 'Chat full; opening a new chat');
       location.assign(next.href);
     } catch (err) {
       if (phase === 'navigating' && handoff?.recoveryPending) {
-        show('New chat navigation failed; retry in 20 minutes');
+        show('New chat navigation failed; retry in ' + duration('recoveryRetry'));
       } else stop('Could not save new chat recovery state: ' + err.message);
     }
   }
@@ -423,7 +458,7 @@
   function arm() {
     if (enabled) return;
     if (!settingsReady) return show('Wait for tab settings to load');
-    if (savingPrompt || dirty) return show('Save this tab’s prompt before enabling');
+    if (savingPrompt || dirty || savingTimings || timingDirty) return show('Save this tab’s prompt and timing settings before enabling');
     const current = canonicalPath(location.pathname);
     // On the new-chat home, use the same verified starter pipeline as rollover.
     // Existing conversations resume instead of receiving a duplicate onboarding prompt.
@@ -433,7 +468,7 @@
     try {
       startupStopped = false; routeHoldSince = null; insertRetryAt = lastWarningAt = 0; readySince = fullSince = null; readyEditor = null; clearMarker(); enabled = true; prompt = followup; rolledAt = 0; noticeAt = 0; count = 0; path = current; phase = 'watch'; last = turn('assistant'); quiet = Date.now(); sawBusy = busy(); draft = null;
       if (current === '/') {
-        phase = 'opening'; prompt = startingPrompt; deadline = Date.now() + VERIFY_TIMEOUT;
+        phase = 'opening'; prompt = startingPrompt; deadline = Date.now() + ms('verify');
         saveMarker({stage:'opening',path,count,rolledAt,starterText:startingPrompt,starterPreset:selectedPreset,expected:null,baseline:null,userBaseline:null,sentAt:null});
         show('Enabled; preparing this tab’s starting prompt');
       } else {
@@ -487,14 +522,14 @@
     const now = Date.now(), a = turn('assistant'), u = turn('user'), e = editor(), working = busy();
     const current = canonicalPath(location.pathname);
     // Service/account limits always take precedence over recovery.
-    const checkedNotice = now - noticeAt >= 1000;
+    const checkedNotice = now - noticeAt >= ms('poll');
     const limit = checkedNotice ? notice() : '';
     if (checkedNotice) noticeAt = now;
     if (limit === 'usage') return stop('Usage or rate limit reached');
     if (phase === 'navigating') {
       if (current !== '/' && current !== handoff?.recoveryFrom) return stop('Stopped: conversation changed');
       if (checkedNotice && watchdog(now,e)) return;
-      if (now - navigateAt > VERIFY_TIMEOUT) warnWait(now,'new chat navigation pending; watchdog will retry');
+      if (now - navigateAt > ms('verify')) warnWait(now,'new chat navigation pending; watchdog will retry');
       return;
     }
     if (current !== path) {
@@ -521,16 +556,16 @@
     if (['watch','submitted','accepted'].includes(handoff?.stage) && a.e && a.text && !submissionErrorVisible() && (!last?.e || (a.id && last.id && a.id !== last.id) ||
         normalize(a.text) !== normalize(last.text))) {
       if (!handoff?.watchdogProgress || differs(handoff.watchdogProgress,a)) {
-        saveMarker({watchdogAt:now + WATCHDOG_INTERVAL,watchdogProgress:signature(a)});
+        saveMarker({watchdogAt:now + ms('watchdog'),watchdogProgress:signature(a)});
       }
     }
     if (checkedNotice && watchdog(now,e)) return;
     if (checkedNotice) {
-      if (limit === 'full' && handoff?.recoveryPending) { fullSince ??= now; return show('New chat still blocked; waiting for 20-minute watchdog'); }
+      if (limit === 'full' && handoff?.recoveryPending) { fullSince ??= now; return show('New chat still blocked; waiting for recovery watchdog'); }
       if (limit === 'full' && !working && handoff?.stage !== 'opening' && !(handoff?.starter && handoff.stage === 'prepared') && !(handoff?.starter && ['submitted','accepted'].includes(handoff.stage) && path === '/')) {
         if (fullSince === null) fullSince = now;
-        if (now - fullSince >= ROLLOVER_SETTLE) return rollover(e);
-        return show('Chat full; waiting 15 seconds before opening a new chat');
+        if (now - fullSince >= ms('fullChatSettle')) return rollover(e);
+        return show('Chat full; waiting ' + duration('fullChatSettle') + ' before opening a new chat');
       }
       fullSince = null;
     }
@@ -544,9 +579,9 @@
         return show('Waiting for empty new-chat composer');
       }
       if (readySince === null || readyEditor !== e) { readyEditor = e; readySince = now; }
-      if (now - readySince < OPEN_SETTLE) return show('New chat settling (15 seconds)');
+      if (now - readySince < ms('newChatSettle')) return show('New chat settling (' + duration('newChatSettle') + ')');
       if (now < insertRetryAt) return;
-      if (!insert(e)) { insertRetryAt = now + RETRY_DELAY; return warnWait(now,'composer not focused; will recheck in 15 seconds'); }
+      if (!insert(e)) { insertRetryAt = now + ms('insertRetry'); return warnWait(now,'composer not focused; will recheck in ' + duration('insertRetry')); }
       saveMarker({recoveryDraft:null,recoveryFrom:null});
       beginInserted(editor() || e,a,u,now); return show('Starting prompt entered; finding Send');
     }
@@ -571,10 +606,10 @@
       const strongAssistant = advanced(r.baseline,a);
       const fresh = !!a.e && !!a.text && (strongAssistant || (!sameTurn(r.baseline,a) && newUser && r.generationSeen)) &&
         !(r.baseline?.id && a.id && r.baseline.id === a.id) && (!newUser || follows(a,u));
-      const settled = !working && now - quiet >= SETTLE;
+      const settled = !working && now - quiet >= ms('responseSettle');
       // When ChatGPT hides or reformats the user turn, require independent evidence
       // of our submission: composer cleared, observed generation, and a fresh settled reply.
-      const cycle = r.generationSeen && r.generationEndedAt && r.composerCleared && emptyComposer && fresh && settled && now - r.generationEndedAt >= SETTLE;
+      const cycle = r.generationSeen && r.generationEndedAt && r.composerCleared && emptyComposer && fresh && settled && now - r.generationEndedAt >= ms('responseSettle');
       // Polling in a background tab can miss the entire busy cycle. A new user
       // turn AND new assistant identity, in order, are independent evidence.
       const structural = advanced(r.userBaseline,u) && strongAssistant && follows(a,u) && emptyComposer && settled;
@@ -595,20 +630,20 @@
         if (stored?.id && u.id && stored.id !== u.id && !match && !starterTurn) return stop('Stopped: a different user message appeared');
         if ((fresh || fallback) && settled && emptyComposer) {
           if (handoff.starter && path === '/' && new URLSearchParams(location.search).get('temporary-chat') !== 'true') {
-            if (now - handoff.sentAt > RESPONSE_TIMEOUT) return warnWait(now,'new conversation URL not assigned; reply preserved');
+            if (now - handoff.sentAt > ms('watchdog')) return warnWait(now,'new conversation URL not assigned; reply preserved');
             return show('Reply complete; waiting for new conversation URL');
           }
           phase = 'watch'; saveMarker({stage:'watch',path,count,starter:false,starterText:null,starterPreset:null,acceptedUser:null,
-            recoveryPending:false,recoveryFrom:null,recoveryDraft:null,watchdogAt:now + WATCHDOG_INTERVAL,watchdogProgress:signature(a),
+            recoveryPending:false,recoveryFrom:null,recoveryDraft:null,watchdogAt:now + ms('watchdog'),watchdogProgress:signature(a),
             completedAssistant:signature(a),completedUser:signature(u)});
           show('Reply complete; preparing follow-up');
           return; // Next polling tick starts the next draft, never the same confirmation tick.
         }
-        if (!working && now - Math.max(handoff.sentAt || now,handoff.generationEndedAt || 0) > RESPONSE_TIMEOUT) return warnWait(now,'waiting for a completed new response; no message resent');
-        return show(working ? 'Generating; waiting for completion' : fresh ? 'Response settling (20 seconds)' : 'Waiting for next assistant response');
+        if (!working && now - Math.max(handoff.sentAt || now,handoff.generationEndedAt || 0) > ms('watchdog')) return warnWait(now,'waiting for a completed new response; no message resent');
+        return show(working ? 'Generating; waiting for completion' : fresh ? 'Response settling (' + duration('responseSettle') + ')' : 'Waiting for next assistant response');
       }
       if (working) return show('Generation active; verifying submitted message');
-      const verifyUntil = Math.max(deadline || 0, (handoff.generationEndedAt || 0) + VERIFY_TIMEOUT);
+      const verifyUntil = Math.max(deadline || 0, (handoff.generationEndedAt || 0) + ms('verify'));
       if (now > verifyUntil) {
         if (now - lastWarningAt >= 60000) record(`Confirmation evidence: generation=${!!r.generationSeen}; ended=${!!r.generationEndedAt}; cleared=${!!r.composerCleared}; emptyNow=${emptyComposer}; userVisible=${!!u.e}; userChanged=${newUser}; userMatch=${match}; assistantVisible=${!!a.e}; assistantFresh=${fresh}; settled=${settled}; fallback=${fallback}; generationStartRecorded=${!!r.generationStartedAt}; clearTimeRecorded=${!!r.composerClearedAt}`);
         return warnWait(now,'send not verified yet; no duplicate sent; will keep checking');
@@ -625,10 +660,10 @@
         return warnWait(now,'conversation baseline changed or temporarily hidden; draft preserved');
       }
       if (!checkDraft(e,now)) return;
-      if (now - draftVerifiedSince < INSERT_SETTLE) return show('Prompt entered; waiting 10 seconds before Send');
+      if (now - draftVerifiedSince < ms('beforeSend')) return show('Prompt entered; waiting ' + duration('beforeSend') + ' before Send');
       const b = send(e);
       if (b) {
-        before = { assistant: a, user: u }; phase = 'confirm'; deadline = now + VERIFY_TIMEOUT; sendTime = now;
+        before = { assistant: a, user: u }; phase = 'confirm'; deadline = now + ms('verify'); sendTime = now;
         const isStarter = handoff?.stage === 'prepared' && handoff.starter === true;
         if (isStarter && (a.e || u.e || path !== '/' || prompt !== handoff.starterText || prompt !== startingPrompt || handoff.starterPreset !== selectedPreset)) return stop('Stopped: new chat or starter identity changed');
         saveMarker({stage:'submitted', path, count, sentAt:now, starter:isStarter, acceptedUser:null, expected:normalize(prompt), observedExpected:isStarter ? observedDraft : null, baseline:signature(a), userBaseline:signature(u), submitPath:path, generationSeen:false,generationStartedAt:null,generationEndedAt:null,composerCleared:false,composerClearedAt:null,confirmation:null});
@@ -639,12 +674,12 @@
     }
     if (!e) return show('Message box not found');
     if (!a.e || !a.text) return show('Waiting for an assistant response');
-    if (now - quiet < SETTLE) return show('Response settling (20 seconds)');
+    if (now - quiet < ms('responseSettle')) return show('Response settling (' + duration('responseSettle') + ')');
     if (u.e && !follows(a,u) && !(handoff?.completedAssistant && sameTurn(handoff.completedAssistant,a) && sameTurn(handoff.completedUser,u))) return show('Waiting for assistant reply to latest message');
     if (draftVal(e)) return show(draftStatus(e));
     if (hasAttachment(e)) return show('Paused: attachment present');
     if (now < insertRetryAt) return;
-    if (!insert(e)) { insertRetryAt = now + RETRY_DELAY; return warnWait(now,'composer not focused; will recheck in 15 seconds'); }
+    if (!insert(e)) { insertRetryAt = now + ms('insertRetry'); return warnWait(now,'composer not focused; will recheck in ' + duration('insertRetry')); }
     beginInserted(editor() || e,a,u,now); show('Prompt entered; finding Send');
   }
   for (const type of ['beforeinput','paste','drop','cut']) {
@@ -665,10 +700,14 @@
       if (url.origin === location.origin && (chatPath(url.pathname) || canonicalPath(url.pathname) === '/') && canonicalPath(url.pathname) !== path) stop('Stopped: manual conversation navigation');
     }
   },true);
-  setInterval(() => { try { tick(); } catch(e) { stop('Error: ' + e.message); } },1000);
+  function poll() {
+    try { tick(); } catch(e) { stop('Error: ' + e.message); }
+    setTimeout(poll,ms('poll'));
+  }
+  setTimeout(poll,ms('poll'));
   api?.runtime?.onMessage.addListener((m,_sender,reply) => {
     if (m.type === 'continue-start') arm(); else if (m.type === 'continue-stop') stop();
     else if (m.type !== 'continue-status') return;
-    reply({enabled,count,status,ready:settingsReady && !savingPrompt && !dirty});
+    reply({enabled,count,status,ready:settingsReady && !savingPrompt && !dirty && !savingTimings && !timingDirty});
   });
 })();
