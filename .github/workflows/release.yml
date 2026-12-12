@@ -20,6 +20,7 @@ jobs:
           for f in timings.js background.js content.js popup.js; do node --check "$f"; done
           node tests/timing.test.cjs
           node tests/watchdog.test.cjs
+          node tests/insertion.test.cjs
       - name: Package both browsers
         run: python3 scripts/package.py
       - uses: actions/upload-artifact@v4
