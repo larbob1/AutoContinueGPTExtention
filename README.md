@@ -15,7 +15,7 @@ This branch is a clean development foundation, not an installable release. The p
 - Browser restart, tab restoration, suspended tabs, site changes, and manual stops require integration tests.
 
 ## Current implementation
-core.js is a pure decision function. Its observations (including accepted, definiteSendFailure, responseComplete and pageId) are adapter contracts, not implemented live DOM detectors. Actions are intentions only. The adapter must supply reliable evidence, atomically checkpoint operations, and handle navigation and failure; it must not infer acceptance merely from an empty composer. New chat confirmation requires a fresh document or verified unique chat identity. Recovery cooldown currently applies before checking new chat confirmation; the adapter should wake on confirmed navigation and a later cycle should improve that behavior.
+core.js is a pure decision function. Its observations (including accepted, definiteSendFailure, responseComplete and pageId) are adapter contracts, not implemented live DOM detectors. Actions are intentions only. The adapter must supply reliable evidence, atomically checkpoint operations, and handle navigation and failure; it must not infer acceptance merely from an empty composer. New chat confirmation requires a fresh document or verified unique chat identity. Successful new-chat confirmation now takes precedence over the failed-navigation retry timer.
 
 Run: node tests/core.test.cjs
 
@@ -27,3 +27,6 @@ The new on-page panel is 460px wide, responsive to narrow desktop windows, with 
 
 ### Expanded starting-prompt editor
 A small icon opens a responsive editor dialog up to 1000px wide and 780px tall. The original textarea is moved rather than copied, preserving unsaved text and input handlers. Done, Close, and Escape return it to the main panel; saving remains explicit. Editing is disabled while automation is active, and the editor closes if settings become locked. Browser focus behavior and dialog sizing still require real Firefox testing.
+
+## Reliability-first timing policy
+The controller now separates prompt insertion from submission. It requires 2 seconds of continuously observed readiness (same page and turn), then verifies the exact owned draft and enabled send control for 1 second. A browser observation gap over 5 seconds invalidates readiness; a delayed timer cannot prove the page is stable. Insertion retry: 5 seconds; preparation deadline: 60 seconds. A definitively failed send with the exact owned unsent draft, no new turn, and the same page/composer identity must remain verified for 5 seconds before one retry. Uncertain submissions are never repeated. The 20-minute operation and failed-recovery deadlines remain, along with a 60-second service-availability cooldown. These timings are conservative defaults, not measured optimums. The browser adapter must observe actual DOM identity and exact prompt contents, checkpoint before side effects, and revalidate immediately before execution. Browser-wide send scheduling, live DOM integration, persistence, watchdog and Firefox stress tests remain unimplemented. No claims of measured improvement.

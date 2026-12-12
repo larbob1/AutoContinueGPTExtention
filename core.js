@@ -1,40 +1,74 @@
 "use strict";
+const TIMING=Object.freeze({"readyMs":2000,"composerMs":1000,"maxObservationGapMs":5000,"insertRetryMs":5000,"sendRetryMs":5000,"prepareTimeoutMs":60000,"operationTimeoutMs":1200000,"recoveryRetryMs":1200000,"serviceCooldownMs":60000});
 function decide(state, obs, now) {
-  const MIN20=1200000;
-  const wait=(reason, stateOut=state)=>({action:"wait",reason,state:stateOut});
-  const act=(action,reason,patch={})=>({action,reason,state:{...state,...patch}});
-  if (!state.enabled) return wait("disabled");
-  if (obs.usageLimited) return wait("usage limit",{...state,serviceHold:true});
-  if (state.serviceHold) {
-    if (obs.serviceAvailable!==true) return wait("waiting for confirmed service availability");
-    return wait("service available; cooldown",{...state,serviceHold:false,retryAt:now+60000});
+  const t=TIMING, clear={stableKey:null,stableSince:null,stableAt:null};
+  const wait=(reason,patch={})=>({action:"wait",reason,state:{...state,...patch}});
+  const reset=(reason,patch={})=>wait(reason,{...clear,...patch});
+  const act=(action,reason,patch={})=>({action,reason,state:{...state,...patch,...clear}});
+  const configured=!!state.startingPrompt?.trim()&&!!state.repeatingPrompt?.trim();
+  const idle={phase:"idle",attempts:0,deadline:0,retryAt:0,expectedKind:null,operationPage:null};
+  function stable(key,minimum,reason,done){
+    if(!key)return reset("missing stable identity");
+    const continuous=state.stableKey===key&&Number.isFinite(state.stableSince)&&Number.isFinite(state.stableAt)&&now>=state.stableAt&&now-state.stableAt<=t.maxObservationGapMs;
+    if(!continuous)return wait(reason,{stableKey:key,stableSince:now,stableAt:now});
+    if(now-state.stableSince<minimum)return wait(reason,{stableAt:now});
+    return done();
   }
-  if (now<(state.retryAt||0)) return wait("cooldown");
-  if (!obs.online || !obs.supported || !obs.authenticated) return wait("browser or service unavailable");
-  if (obs.manualInteraction || obs.attachment || (obs.draft && !obs.ownedDraft && !state.replaceDraft)) return wait("user activity or draft protected");
-  if (state.phase==="recover") {
-    if (obs.blank && obs.ready && obs.pageId && obs.pageId!==state.recoveryPage && !obs.busy && !obs.draft) {
-      return wait("new chat confirmed",{...state,phase:"idle",attempts:0,deadline:0,retryAt:0});
+  function recover(reason){
+    if(!configured||!obs.pageId)return reset("configure prompts and confirm page before recovery");
+    return act("new-chat",reason,{phase:"recover",recoveryPage:obs.pageId,retryAt:now+t.recoveryRetryMs,deadline:0,expectedKind:null});
+  }
+  if(!state.enabled)return reset("disabled");
+  if(obs.usageLimited===true)return reset("usage limit",{serviceHold:true});
+  if(state.serviceHold){
+    if(obs.serviceAvailable!==true||obs.online!==true||obs.authenticated!==true||obs.supported!==true)return reset("waiting for confirmed service availability");
+    return reset("service available; cooldown",{serviceHold:false,cooldownUntil:now+t.serviceCooldownMs});
+  }
+  if(now<(state.cooldownUntil||0))return reset("service cooldown");
+  if(obs.online!==true||obs.supported!==true||obs.authenticated!==true||!obs.pageId)return reset("browser or service unavailable");
+  if(obs.manualInteraction||obs.attachment||(obs.draft&&!obs.ownedDraft&&!state.replaceDraft))return reset("user activity or draft protected");
+  if(!configured)return reset("configure both prompts");
+  if(state.phase==="recover"){
+    if(obs.blank===true&&obs.ready===true&&obs.pageId!==state.recoveryPage&&obs.busy===false&&!obs.draft)
+      return reset("new chat confirmed",idle);
+    if(now<(state.retryAt||0))return reset("waiting for recovery");
+    return recover("new chat retry");
+  }
+  if(obs.contextFull===true&&obs.busy===false)
+    return stable("full:"+obs.pageId,t.readyMs,"confirming conversation limit",()=>recover("conversation full"));
+  if(state.phase==="verify"){
+    if(obs.accepted===true)return reset("submission confirmed",{phase:"response",deadline:now+t.operationTimeoutMs});
+    if(obs.definiteSendFailure===true&&obs.sameUnsentDraft===true&&obs.ownedDraft===true&&obs.sendReady===true&&obs.busy===false&&obs.newTurn===false&&obs.pageId===state.operationPage&&obs.composerKey){
+      return stable("retry:"+obs.pageId+":"+obs.composerKey,t.sendRetryMs,"confirming failed submission",()=>{
+        if(state.attempts>=2)return recover("repeated definite send failure");
+        return act("retry-send","confirmed failed submission",{attempts:state.attempts+1,deadline:now+t.operationTimeoutMs});
+      });
     }
-    return act("new-chat","recovery retry",{retryAt:now+MIN20,recoveryPage:obs.pageId});
+    if(now>=state.deadline&&obs.busy===false)return recover("submission uncertain; do not duplicate");
+    return reset("submission verification");
   }
-  if (obs.contextFull && !obs.busy) return act("new-chat","conversation full",{phase:"recover",recoveryPage:obs.pageId,retryAt:now+MIN20});
-  if (state.phase==="verify") {
-    if (obs.accepted===true) return wait("submission confirmed",{...state,phase:"response",deadline:now+MIN20});
-    if (obs.definiteSendFailure && obs.sameUnsentDraft && !obs.busy && !obs.newTurn) {
-      if ((state.attempts||0)<2) return act("retry-send","definite failure",{attempts:(state.attempts||0)+1,deadline:now+MIN20,retryAt:0});
-      return act("new-chat","repeated definite failure",{phase:"recover",recoveryPage:obs.pageId,retryAt:now+MIN20});
+  if(state.phase==="response"){
+    if(obs.responseComplete===true&&obs.busy===false)return reset("response completed",idle);
+    if(now>=state.deadline)return recover("response deadline exceeded");
+    return reset("response pending");
+  }
+  if(state.phase==="prepare"){
+    if(obs.pageId!==state.operationPage||obs.newTurn===true)return reset("page changed; reassess",idle);
+    if(now>=state.deadline&&obs.busy===false)return recover("composer preparation timed out");
+    if(obs.busy!==false||obs.ready!==true||!obs.composerKey)return reset("waiting for composer");
+    if(obs.ownedDraft===true&&obs.exactPrompt===true&&obs.sendReady===true){
+      return stable("send:"+obs.pageId+":"+obs.composerKey,t.composerMs,"confirming exact prompt and send readiness",
+        ()=>act(state.expectedKind==="start"?"send-start":"send-repeat","composer ready",{phase:"verify",attempts:1,deadline:now+t.operationTimeoutMs}));
     }
-    if (now>=state.deadline && !obs.busy) return act("new-chat","submission uncertain; do not duplicate",{phase:"recover",recoveryPage:obs.pageId,retryAt:now+MIN20});
-    return wait("submission verification");
+    if(obs.draft&&!obs.ownedDraft&&!state.replaceDraft)return reset("unexpected draft");
+    if(obs.exactPrompt!==true&&now>=(state.retryAt||0))
+      return act("insert-"+state.expectedKind,"retry prompt insertion",{retryAt:now+t.insertRetryMs});
+    return reset("waiting for insertion or send button");
   }
-  if (state.phase==="response") {
-    if (obs.responseComplete && !obs.busy) return wait("response completed",{...state,phase:"idle",attempts:0,deadline:0});
-    if (now>=state.deadline) return act("new-chat","response deadline exceeded",{phase:"recover",recoveryPage:obs.pageId,retryAt:now+MIN20});
-    return wait("response pending");
-  }
-  if (obs.busy || !obs.ready || !(obs.blank || obs.responseComplete)) return wait("chat not ready");
-  if (!state.startingPrompt?.trim() || !state.repeatingPrompt?.trim()) return wait("configure both prompts");
-  return act(obs.blank?"send-start":"send-repeat","chat ready",{phase:"verify",attempts:1,deadline:now+MIN20,retryAt:0});
+  if(obs.busy!==false||obs.ready!==true||!(obs.blank===true||obs.responseComplete===true)||!obs.readyKey)
+    return reset("chat not ready");
+  const kind=obs.blank?"start":"repeat";
+  return stable("ready:"+obs.pageId+":"+obs.readyKey+":"+kind,t.readyMs,"confirming chat readiness",
+    ()=>act("insert-"+kind,"chat ready",{phase:"prepare",operationPage:obs.pageId,expectedKind:kind,deadline:now+t.prepareTimeoutMs,retryAt:now+t.insertRetryMs}));
 }
-if (typeof module !== "undefined") module.exports={decide};
+if(typeof module!=="undefined")module.exports={decide,TIMING};
