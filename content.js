@@ -344,7 +344,9 @@
     }
     handoff = pending; enabled = true; count = Number(pending.count) || 0; path = pending.serviceHold ? pending.path : current;
     if (pending.stage === 'retry') {
-      phase = 'retry'; show('Paused: '+(pending.retryReason || 'recovery pending')+'; retry armed'); return;
+      phase = 'retry';
+      if (!Number.isFinite(pending.watchdogAt)) saveMarker({watchdogAt:Date.now() + ms('recoveryRetry')});
+      show('Paused: '+(pending.retryReason || 'recovery pending')+'; retry armed'); return;
     }
     if (!Number.isFinite(pending.updated) || Date.now() - pending.updated > 24 * 60 * 60 * 1000)
       return pauseRecovery('Saved run is stale; rebuilding safely');
@@ -380,7 +382,7 @@
       show('Restoring submitted message; checking conversation');
     }
   }
-  (async () => {
+  async function initializeSettings() {
     try {
       const [result,library,timingResult] = await Promise.all([sendSettings({type:'tab-prompt-get'}),sendSettings({type:'preset-list'}),sendSettings({type:'tab-timing-get'})]);
       renderLibrary(library);
@@ -394,8 +396,14 @@
       loadTimings(); loadTab();
       settingsReady = true; syncControls();
       if (!startupStopped) restore(); else clearMarker();
-    } catch (err) { saved.textContent = 'Tab settings unavailable: ' + err.message; show('Off: could not restore tab settings'); }
-  })();
+    } catch (err) {
+      settingsReady = false;
+      saved.textContent = 'Tab settings unavailable: ' + err.message;
+      show('Waiting for tab settings; retry scheduled');
+      setTimeout(initializeSettings,ms('insertRetry'));
+    }
+  }
+  initializeSettings();
   const author = '[data-message-author-role], [data-conversation-role], [data-turn], [data-chatgpt-search-unit-key]';
   const limitPattern = /^(?:you[’']ve reached the maximum (?:length|number of prompts allowed) for this conversation|you have reached the maximum (?:length|number of prompts allowed) for this conversation|(?:the |this )?conversation is too long|maximum conversation length reached|context (?:window|memory) full|chat memory full)(?:[.!:,\s]|$)/i;
   const usagePattern = /^(?:you[’']ve (?:reached|hit) (?:your |the )?(?:usage|rate|message|(?:free|plus|pro|go) plan|gpt[- ]?\d[^.]{0,40}?(?:usage|message)) limit|rate limit (?:reached|exceeded)|too many requests|usage limit (?:reached|exceeded)|you have reached your (?:usage|rate|message) limit|you[’']ve reached the limit for (?:gpt|your plan)|you[’']ve hit your limit for (?:gpt|your plan)|you[’']ve reached your free plan limit|you[’']ve reached your daily limit|you[’']ve reached your weekly limit)(?:[.!:,\s]|$)/i;
@@ -486,9 +494,9 @@
   }
   function retryPaused(now,e,working) {
     if (!watchdogDue(handoff,now)) return;
-    if (working || !startingPrompt.trim() || (e && (draftVal(e) || hasAttachment(e)))) {
+    if (working || !e || !startingPrompt.trim() || draftVal(e) || hasAttachment(e)) {
       saveMarker({watchdogAt:now + ms('recoveryRetry')});
-      return show('Paused: waiting for safe recovery (draft, active response, or missing prompt); retry armed');
+      return show('Paused: waiting for safe recovery (composer, draft, active response, or missing prompt); retry armed');
     }
     rollover(e,true);
   }
@@ -502,11 +510,11 @@
     // Existing conversations resume instead of receiving a duplicate onboarding prompt.
     if (current === '/' && !startingPrompt.trim()) return show('Save a starting prompt or select a saved preset before enabling a new chat');
     const e = editor();
-    if (current === '/' && e && (draftVal(e) || hasAttachment(e))) {
-      startupStopped = false; enabled = true; count = 0; clearMarker();
-      return pauseRecovery('Existing draft or attachment preserved');
-    }
     try {
+      if (current === '/' && e && (draftVal(e) || hasAttachment(e))) {
+        startupStopped = false; enabled = true; count = 0; clearMarker();
+        return pauseRecovery('Existing draft or attachment preserved');
+      }
       startupStopped = false; routeHoldSince = null; insertRetryAt = lastWarningAt = 0; readySince = fullSince = null; readyEditor = null; clearMarker(); enabled = true; prompt = followup; rolledAt = 0; noticeAt = 0; count = 0; path = current; phase = 'watch'; last = turn('assistant'); quiet = Date.now(); sawBusy = busy(); draft = null;
       if (current === '/') {
         phase = 'opening'; prompt = startingPrompt; deadline = Date.now() + ms('verify');
@@ -550,7 +558,7 @@
         const range = e.ownerDocument.createRange(); range.selectNodeContents(e);
         selection.removeAllRanges(); selection.addRange(range);
       }
-      if (!enabled) return false;
+      if (!enabled || phase === 'retry') return false;
       document.execCommand('insertText',false,prompt);
     }
     // A controlled editor may update asynchronously. The inserted phase verifies the full draft.
@@ -577,7 +585,7 @@
       !!(u.e.querySelector?.('[data-testid*="attachment" i], [data-testid*="file-preview" i]') && /pasted text[^\n]*\.txt/i.test(u.text));
   }
   function tick() {
-    if (!enabled) return;
+    if (!enabled || !settingsReady) return;
     const now = Date.now(), a = turn('assistant'), u = turn('user'), e = editor(), working = busy();
     const current = canonicalPath(location.pathname);
     // Service/account limits always take precedence over recovery.
@@ -586,16 +594,16 @@
     if (checkedNotice) noticeAt = now;
     if (limit === 'usage') {
       // Keep the same conversation and do not submit or navigate around limits.
-      if (!handoff?.serviceHold) saveMarker({serviceHold:true});
+      if (!handoff?.serviceHold) saveMarker({serviceHold:true,serviceHoldPath:current});
       return show('Paused: usage or rate limit reached; waiting for service availability');
     }
     if (handoff?.serviceHold) {
       if (!checkedNotice) return;
       // A missing composer or a changed route is not evidence the limit cleared.
-      if (!e || current !== handoff.path || working || submissionErrorVisible())
+      if (!e || current !== (handoff.serviceHoldPath || handoff.path) || working || submissionErrorVisible())
         return show('Paused: waiting for service availability');
       // Resume the same state only after the notice clears; never trigger an immediate rollover.
-      saveMarker({serviceHold:false,watchdogAt:now + ms(handoff.stage === 'retry' ? 'recoveryRetry' : 'watchdog')});
+      saveMarker({serviceHold:false,serviceHoldPath:null,watchdogAt:now + ms(handoff.stage === 'retry' ? 'recoveryRetry' : 'watchdog')});
       show('Service notice cleared; monitoring current conversation');
     }
     if (phase === 'retry') {
