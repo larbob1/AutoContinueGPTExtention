@@ -1,0 +1,45 @@
+"use strict";
+function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}}){
+ const alarm="autocontinue-progress-v1",prefix="autocontinue:watch:v1:";
+ let running=null;
+ async function scan(){
+  const tabs=await api.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]});
+  for(const tab of tabs){
+   if(!Number.isInteger(tab.id)||typeof tab.url!=="string")continue;
+   try{
+    const record=await bridge.handle({type:"read"},{tab,frameId:0,url:tab.url});
+    if(!record?.enabled){await api.storage.session.remove(prefix+tab.id);continue}
+    const progress=record.progress;
+    if(!progress||progress.epoch!==record.epoch||!Number.isFinite(progress.lastProgressAt))continue;
+    const key=prefix+tab.id,prior=(await api.storage.session.get(key))[key],now=clock();
+    // Monitoring is independent of the content loop. The controller provides
+    // a fresh, restricted health observation only when it can respond.
+    let health=null;
+    try{health=await api.tabs.sendMessage(tab.id,{channel:"autocontinue:watch:v1",type:"health",epoch:record.epoch},{frameId:0})}catch{}
+    const valid=health?.epoch===record.epoch;
+    const obs={enabled:true,epoch:record.epoch,heartbeatAt:valid?health.heartbeatAt:null,
+      online:valid&&health.online===true,authenticated:valid&&health.authenticated===true,supported:valid&&health.supported===true,
+      serviceReady:valid&&health.serviceReady===true,usageLimited:valid&&health.usageLimited===true,
+      serviceHold:record.checkpoint?.state?.serviceHold===true,manualInteraction:valid&&health.manualInteraction===true,
+      attachment:valid&&health.attachment===true,protectedDraft:valid&&health.protectedDraft===true};
+    // Start from durable progress, not from the first alarm after a restart.
+    const same=prior?.epoch===record.epoch;
+    const initial=same?prior:{epoch:record.epoch,startedAt:progress.startedAt,lastProgressAt:progress.lastProgressAt,lastClock:Math.min(now,progress.lastProgressAt),lastSequence:progress.sequence,lastRequestAt:null,lastRequest:null,criticalRecorded:false};
+    if(progress.sequence>initial.lastSequence)obs.completion={verified:true,epoch:record.epoch,sequence:progress.sequence,completedAt:progress.lastProgressAt};
+    const result=watch(initial,obs,now);
+    await api.storage.session.set({[key]:result.state});
+    if(result.newIncident)report("Critical: 30 minutes without verified response",tab.id);
+    // Advisory wake only. Never navigate, send, or override a stop from here.
+    if(result.request&&valid){
+     try{await api.tabs.sendMessage(tab.id,{channel:"autocontinue:watch:v1",type:"wake",epoch:record.epoch,request:result.request.kind},{frameId:0})}catch{report("Controller wake not confirmed",tab.id)}
+    }
+   }catch{report("Watchdog scan failed for tab",tab.id)}
+  }
+ }
+ function tick(){if(running)return running;running=scan().catch(()=>report("Watchdog scan unavailable")).finally(()=>{running=null});return running}
+ function onAlarm(a){if(a.name===alarm)void tick()}
+ api.alarms.onAlarm.addListener(onAlarm);
+ api.alarms.create(alarm,{periodInMinutes:1});
+ return {tick};
+}
+if(typeof module!=="undefined")module.exports={createProgressSupervisor};

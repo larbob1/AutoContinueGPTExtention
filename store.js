@@ -54,9 +54,15 @@ function createStore({storage,makeId,clock=Date.now}){
   return {
     read:id=>serial(()=>tab(id)),
     saveSettings:(id,revision,value)=>serial(async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Stop before editing");return save(id,old,{settings:settings(value)})}),
-    arm:(id,revision)=>serial(async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Already enabled");settings(old.settings);const epoch=makeId();if(typeof epoch!=="string"||!epoch||epoch===old.epoch)throw Error("Invalid new lease");return save(id,old,{enabled:true,epoch,checkpoint:null})}),
-    stop:id=>serial(async()=>{const old=await tab(id);return save(id,old,{enabled:false,epoch:null,checkpoint:null})}),
-    checkpoint:(id,epoch,revision,value)=>serial(async()=>{const old=await tab(id);if(!lease(old,epoch))throw Error("Run stopped or replaced");expect(old,revision);return save(id,old,{checkpoint:{updated:clock(),state:checkpoint(value)}})}),
+    arm:(id,revision)=>serial(async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Already enabled");settings(old.settings);const epoch=makeId();if(typeof epoch!=="string"||!epoch||epoch===old.epoch)throw Error("Invalid new lease");return save(id,old,{enabled:true,epoch,checkpoint:null,progress:{epoch,startedAt:clock(),lastProgressAt:clock(),sequence:0,lastAssistantId:null}})}),
+    stop:id=>serial(async()=>{const old=await tab(id);return save(id,old,{enabled:false,epoch:null,checkpoint:null,progress:null})}),
+    checkpoint:(id,epoch,revision,value)=>serial(async()=>{const old=await tab(id);if(!lease(old,epoch))throw Error("Run stopped or replaced");expect(old,revision);const clean=checkpoint(value),at=clock();
+      let progress=old.progress;
+      if(progress?.epoch!==epoch)progress={epoch,startedAt:at,lastProgressAt:at,sequence:0,lastAssistantId:null};
+      const completion=value.completedAssistantId;
+      if(old.checkpoint?.state?.phase==="response"&&clean.phase==="idle"&&typeof completion==="string"&&completion.length>0&&completion.length<=1024&&completion!==progress.lastAssistantId&&at>=progress.lastProgressAt)
+        progress={...progress,lastProgressAt:at,sequence:progress.sequence+1,lastAssistantId:completion};
+      return save(id,old,{checkpoint:{updated:at,state:clean},progress})}),
     authorize:(id,epoch,revision)=>serial(async()=>{const old=await tab(id);return lease(old,epoch)&&old.revision===revision}),
     listPresets:()=>serial(library),
     savePreset:(revision,value)=>serial(async()=>{

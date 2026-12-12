@@ -32,6 +32,7 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   if(!before||typeof before.guardToken!=="string"||!before.guardToken){report("Waiting for browser evidence");return}
   const d=decide(prior,before,at),next=only(d.state),lease=epoch;
   if(d.action==="wait"){
+   if(prior.phase==="response"&&next.phase==="idle"&&before.responseComplete===true&&before.accepted===true&&typeof before.latestAssistantId==="string"&&before.latestAssistantId)next.completedAssistantId=before.latestAssistantId;
    if(canonical(saved)!==canonical(next))await store.checkpoint(id,lease,record.revision,next);
    if(current(g))report(d.reason||"Waiting");return;
   }
