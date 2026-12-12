@@ -66,7 +66,16 @@ const fixture="<!doctype html><html><head><title>Offline chat fixture</title><st
     assert.equal(await page.evaluate(()=>sessionStorage.getItem('attempts')),frozen);
     assert.equal(await runButton().innerText(),'Stop');
     await runButton().click();
-    await waitFor(()=>document.querySelector('#auto-continue-v8')?.shadowRoot?.querySelector('p')?.textContent==='Off');
+    await waitFor(()=>/^Off(?: · \d+ sent)?$/.test(document.querySelector('#auto-continue-v8')?.shadowRoot?.querySelector('p')?.textContent||''));
+    assert.equal(await runButton().innerText(),'Enable');
+    // Verify the persisted Stop, not just the status label, before reloading.
+    const stopDeadline=Date.now()+10000;
+    while(true){
+      const lease=await worker.evaluate(async id=>(await chrome.storage.session.get('armedRun:v1:tab:'+id))['armedRun:v1:tab:'+id],tabId);
+      if(lease?.armed===false)break;
+      assert(Date.now()<stopDeadline,'Stop was not persisted');
+      await page.waitForTimeout(100);
+    }
     await page.reload();
     await waitFor(()=>document.querySelector('#auto-continue-v8')?.shadowRoot?.querySelector('p')?.textContent==='Off');
     assert.equal(await runButton().innerText(),'Enable');
