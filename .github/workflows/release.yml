@@ -24,12 +24,6 @@ jobs:
           node tests/lifecycle.test.cjs
       - name: Package both browsers
         run: python3 scripts/package.py
-      - name: Install Chromium integration test dependency
-        run: npm install --no-save --no-package-lock playwright@1.51.1
-      - name: Install test browser
-        run: npx playwright install --with-deps chromium
-      - name: Run real Chromium extension integration test
-        run: node tests/browser.test.cjs
       - name: Install Firefox integration test dependency
         run: |
           python3 -m venv .firefox-test-env
@@ -41,6 +35,19 @@ jobs:
         with:
           name: browser-packages
           path: dist/*.zip
+  chromium-secondary:
+    # Optional compatibility coverage; never blocks the Firefox release.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 scripts/package.py
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/browser.test.cjs
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: package
@@ -63,4 +70,4 @@ jobs:
             echo "Release already exists; not replacing published assets."
             exit 0
           fi
-          gh release create "$tag" dist/*.zip --target "$GITHUB_SHA" --title "AutoContinue $tag" --notes "Separate Firefox and Chromium packages. Chromium supports Chrome, Edge, Brave, Opera and Vivaldi via unpacked installation. Firefox ZIP is for temporary add-on loading or signing; it is not a signed store release. Browser-specific live validation remains outstanding."
+          gh release create "$tag" dist/*.zip --target "$GITHUB_SHA" --title "AutoContinue $tag" --notes "Firefox is the primary tested release target. Chromium is a secondary compatibility package. Chromium supports Chrome, Edge, Brave, Opera and Vivaldi via unpacked installation. Firefox ZIP is for temporary add-on loading or signing; it is not a signed store release. Browser-specific live validation remains outstanding."
