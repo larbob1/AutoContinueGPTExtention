@@ -1,0 +1,64 @@
+"use strict";
+function classifyPage(raw,prior,operation={}){
+ const supported=raw.supported===true, authenticated=raw.authenticated===true, online=raw.online===true;
+ const turns=Array.isArray(raw.turns)?raw.turns:[];
+ const known=raw.turnsKnown===true&&turns.every(t=>t&&["user","assistant"].includes(t.role)&&typeof t.id==="string"&&t.id&&typeof t.text==="string")&&new Set(turns.map(t=>t.id)).size===turns.length;
+ const last=known?turns.at(-1):null;
+ const user=known?[...turns].reverse().find(t=>t.role==="user"):null;
+ const assistant=known?[...turns].reverse().find(t=>t.role==="assistant"):null;
+ const busy=raw.generating===true?true:raw.generating===false&&raw.composerKnown===true?false:undefined;
+ const blank=known&&raw.blankRoute===true&&turns.length===0&&raw.pageLoaded===true;
+ const finished=known&&busy===false&&last?.role==="assistant"&&last.id===assistant?.id&&!!last.text.trim()&&!!user&&raw.completionMarker===true&&!raw.error;
+ const expected=prior.expectedKind==="start"?prior.startingPrompt:prior.repeatingPrompt;
+ const exact=typeof expected==="string"&&expected.length>0&&raw.draftText===expected;
+ const owned=operation.pageId===raw.pageId&&operation.composerKey===raw.composerKey&&operation.owned===true&&exact;
+ const matching=known&&operation.submitted===true&&operation.baselineKnown===true&&!!user&&user.id!==operation.baselineUserId&&user.text===expected&&operation.pageId===raw.pageId;
+ const accepted=matching&&raw.draftText==="";
+ // Deliberately do not infer a failed send from an empty composer, a generic
+ // network notice, or elapsed time. Need a scoped rejection of this submission.
+ const failure=known&&operation.submitted===true&&operation.baselineKnown===true&&owned&&raw.submitRejected===true&&raw.pageId===operation.pageId&&((user?.id||null)===(operation.baselineUserId||null))&&busy===false;
+ const ready=supported&&authenticated&&online&&raw.pageLoaded===true&&raw.composerKnown===true&&known&&!raw.error&&raw.usageLimited===false;
+ return {online,supported,authenticated,pageId:raw.pageId,composerKey:raw.composerKey,
+  ready,readyKey:blank?"blank":finished?last.id:null,busy,blank,responseComplete:!!finished,
+  draft:typeof raw.draftText==="string"&&raw.draftText.length>0,ownedDraft:owned,exactPrompt:exact,sendReady:raw.sendEnabled===true,
+  accepted:!!accepted,definiteSendFailure:!!failure,sameUnsentDraft:!!failure,newTurn:known&&operation.baselineKnown===true&&((user?.id||null)!==(operation.baselineUserId||null)),
+  attachment:raw.attachment!==false,manualInteraction:raw.manualInteraction===true,contextFull:raw.contextFull===true,usageLimited:raw.usageLimited===true,
+  serviceAvailable:raw.serviceAvailable===true&&raw.usageLimited===false, recoveryFailed:raw.navigationRejected===true,
+  // Adapter uses monotonic guard revision derived from relevant DOM changes.
+  guardToken:typeof raw.guardToken==="string"?raw.guardToken:"",
+  latestUserId:user?.id||null,latestAssistantId:assistant?.id||null};
+}
+function readPage(document,env){
+ const q=s=>Array.from(document.querySelectorAll(s));
+ const visible=e=>!!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']");
+ const all=s=>q(s).filter(visible);
+ const unique=s=>{const a=all(s);return a.length===1?a[0]:null};
+ const text=e=>e?.innerText??e?.textContent??"";
+ const editable=unique("#prompt-textarea");
+ const composer=editable?.closest("form")||editable?.closest("[data-type='unified-composer']");
+ const editorOk=!!editable&&!!composer&&(editable.isContentEditable||editable.tagName==="TEXTAREA");
+ const local=s=>composer?Array.from(composer.querySelectorAll(s)).filter(visible):[];
+ const send=local("button[data-testid='send-button']"),stop=local("button[data-testid='stop-button']");
+ const turns=all("main [data-message-author-role]").map(e=>({role:e.getAttribute("data-message-author-role"),id:e.getAttribute("data-message-id"),text:text(e)}));
+ const lastNode=all("main [data-message-author-role]").at(-1);
+ const turnContainer=lastNode?.closest("[data-testid^='conversation-turn-']");
+ const completion=!!turnContainer&&Array.from(turnContainer.querySelectorAll("button[data-testid='copy-turn-action-button'],button[data-testid='good-response-turn-action-button']")).some(visible);
+ const alerts=all("[role='alert'],[data-testid='error-message']").filter(e=>!e.closest("[data-message-author-role],#prompt-textarea")).map(e=>text(e).trim());
+ const usage=alerts.some(t=>/^(?:you(?:'|’)ve (?:reached|hit) (?:your |the )?(?:usage|message|rate|(?:free|plus|pro|go) plan) limit|too many requests|usage limit (?:reached|exceeded)|rate limit (?:reached|exceeded))/i.test(t));
+ const full=alerts.some(t=>/^(?:this conversation (?:has reached|is at) (?:its |the )?(?:maximum|limit)|you(?:'|’)ve reached the maximum length for this conversation)/i.test(t));
+ const route=env.pathname, supported=route==="/"||/^\/c\/[^/]+\/?$/.test(route);
+ const login=all("a[href*='/auth/login'],button[data-testid='login-button']").length>0;
+ const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress']").length>0;
+ return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,composerKey:editorOk?env.identity(editable):null,
+  composerKnown:editorOk,pageLoaded:document.readyState==="complete"&&!!document.querySelector("main"),
+  turnsKnown:!!document.querySelector("main")&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
+  generating:stop.length>0?true:editorOk&&stop.length===0&&completion?false:editorOk&&route==="/"&&turns.length===0?false:undefined,
+  completionMarker:completion,draftText:editorOk?(editable.tagName==="TEXTAREA"?editable.value:text(editable)):null,
+  sendEnabled:send.length===1&&!send[0].disabled&&send[0].getAttribute("aria-disabled")!=="true",
+  attachment:editorOk?attachments:undefined,manualInteraction:env.manualInteraction===true,
+  usageLimited:usage,contextFull:full,error:alerts.some(t=>/^(?:something went wrong|network error|failed to send)/i.test(t)),
+  // Unknown banners, unconfirmed service restoration and generic errors do not
+  // authorize retries. Explicit recovery evidence is a separate future adapter.
+  serviceAvailable:false,submitRejected:false,navigationRejected:false,guardToken:env.guardToken};
+}
+if(typeof module!=="undefined")module.exports={classifyPage,readPage};
