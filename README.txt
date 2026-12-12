@@ -1,4 +1,4 @@
-ChatGPT Auto Continue — version 8.14.1
+ChatGPT Auto Continue — version 8.15.0
 
 INSTALL (Firefox)
 Stop existing automation. Open about:debugging#/runtime/this-firefox, remove the previous temporary version if necessary, then Load Temporary Add-on and choose this ZIP (or extract and choose manifest.json). Refresh ChatGPT tabs. Firefox 115+ with extension session storage is required. Temporary add-ons are removed on browser restart; uninstalling an add-on may also remove its saved library. Keep a separate copy of important prompts.
@@ -60,3 +60,6 @@ Version 8.14.0: armed runs no longer disable themselves on recoverable errors. T
 
 
 Version 8.14.1: the floating Auto Continue panel is monitored for DOM detachment, document-root replacement and hidden/visibility style changes. The same host and shadow UI are restored without resetting prompts, count, listeners or active run. The normal polling loop also checks the panel as a fallback. This cannot restore an uninstalled/disabled extension, a missing content script, a fully suspended tab or a Firefox temporary add-on removed on browser restart. If the toolbar extension itself is missing, reinstall it; if the popup cannot connect to a ChatGPT page, refresh the page after loading the updated extension. Eight mocked panel checks were added. Live browser testing remains required.
+
+
+Version 8.15.0: explicitly enabled tabs have a browser-extension session lease in addition to the page run marker. If ChatGPT loses page state, the controller restores the armed state and conservatively retries using the saved per-tab prompt, retaining any known service-limit hold. An independent browser alarm checks enabled ChatGPT tabs every minute and reinjects missing content scripts without reloading pages or sending prompts itself. Explicit Stop invalidates the lease; stale checkpoints cannot revive it. The browser monitor requires alarms, scripting and host permissions restricted to chatgpt.com and chat.openai.com. No new website access or external data transfers are added. Browser session storage is not permanent across browser restarts, extension uninstall/reload or browser crashes; a discarded tab, unavailable page, missing permissions or fully suspended browser can delay or prevent execution. This release does not circumvent service usage limits or discard user drafts. Live browser verification remains required.

@@ -1,5 +1,8 @@
 (() => {
-  if (document.getElementById('auto-continue-v8')) return;
+  // A DOM node is not proof that the controller is alive. Prevent duplicate
+  // controllers in this document's extension world, but replace orphaned panels.
+  if (globalThis.__autoContinueController) return;
+  document.getElementById('auto-continue-v8')?.remove();
   const followup = 'great lets continue';
   const api = globalThis.browser || globalThis.chrome;
   async function sendSettings(message) {
@@ -8,6 +11,31 @@
     return result.value;
   }
   const markerKey = 'auto-continue-v83-run';
+  const stopKey = 'auto-continue-explicit-stop-v1';
+  let runEpoch = null, runCommand = false, stopPending = false, stopWriting = false, stopRevision = 0;
+  function stoppedHere() {
+    try { return sessionStorage.getItem(stopKey) === String(tabId); } catch (_) { return false; }
+  }
+  function setStoppedHere(stopped) {
+    try {
+      if (stopped) sessionStorage.setItem(stopKey,String(tabId));
+      else sessionStorage.removeItem(stopKey);
+    } catch (_) {}
+  }
+  function checkpointRun(next) {
+    if (!runEpoch || !enabled || startupStopped) return;
+    const epoch = runEpoch;
+    const checkpoint = {tabId,path:next.path,updated:next.updated,count:next.count,
+      watchdogAt:next.watchdogAt,serviceHold:!!next.serviceHold,serviceHoldPath:next.serviceHoldPath||null};
+    void sendSettings({type:'tab-run-checkpoint',tabId,epoch,checkpoint})
+      .then(result => {
+        if (runEpoch === epoch && !startupStopped && result.run?.armed === false) {
+          startupStopped = true; enabled = false; runEpoch = null; setStoppedHere(true);
+          try { clearMarker(); } catch (_) {}
+          show('Off');
+        }
+      }).catch(()=>{});
+  }
   let presets = [], libraryRevision = -1;
   let selectedPreset = 'custom', dirty = false, startupStopped = false;
   let startingPrompt = '', prompt = followup, settingsReady = false, savingPrompt = false, rolledAt = 0, noticeAt = 0, handoff = null;
@@ -319,7 +347,7 @@
   syncControls();
   const diagnostics = shadow.querySelector('#diagnostics');
   shadow.querySelector('#copylog').addEventListener('click', async () => {
-    const report = ['Auto Continue v8.14.1', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
+    const report = ['Auto Continue v8.15.0', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
     diagnostics.value = report;
     try { await navigator.clipboard.writeText(report); } catch (_) { diagnostics.focus(); diagnostics.select(); }
   });
@@ -341,7 +369,7 @@
     finally { savingPrompt = false; syncControls(); }
   });
   function syncControls() {
-    const locked = !settingsReady || enabled || savingPrompt || savingTimings;
+    const locked = !settingsReady || enabled || savingPrompt || savingTimings || runCommand;
     for (const field of Object.values(timingInputs)) field.disabled = locked;
     timingSave.disabled = timingRevert.disabled = locked || !timingDirty;
     timingReset.disabled = locked;
@@ -357,15 +385,34 @@
   }
   function saveMarker(update) {
     const now = Date.now();
-    const next = { watchdogAt:now + ms('watchdog'), ...handoff, ...update, tabId, updated:now };
+    const next = { watchdogAt:now + ms('watchdog'), ...handoff, ...update, tabId, runEpoch, updated:now };
     if (!Number.isFinite(next.watchdogAt)) next.watchdogAt = now + ms('watchdog');
     sessionStorage.setItem(markerKey, JSON.stringify(next));
     handoff = next;
+    checkpointRun(next);
   }
-  function restore() {
-    let pending;
-    try { pending = JSON.parse(sessionStorage.getItem(markerKey) || 'null'); } catch (_) {}
-    if (!pending) return;
+  function readMarker() {
+    try { return JSON.parse(sessionStorage.getItem(markerKey) || 'null'); } catch (_) { return null; }
+  }
+  function restore(run) {
+    let pending = readMarker();
+    if (!run?.armed) return;
+    const cp = run.checkpoint;
+    const missing = !pending || pending.tabId !== tabId || pending.runEpoch !== runEpoch;
+    if (missing) {
+      // Lost page state cannot justify a duplicate send. Recover conservatively
+      // using the browser-owned lease and last known service-limit hold.
+      enabled = true; count = Number(cp?.count)||0; handoff = null;
+      if (cp?.serviceHold) handoff = {serviceHold:true,serviceHoldPath:cp.serviceHoldPath,path:cp.path};
+      pauseRecovery('Page state unavailable; restoring armed run',true);
+      if (cp && Number.isFinite(cp.watchdogAt) && cp.watchdogAt > Date.now())
+        saveMarker({watchdogAt:cp.watchdogAt});
+      return;
+    }
+    // A browser-owned service hold cannot be lost with an older page marker.
+    if (cp?.serviceHold && cp.updated >= (pending.updated || 0)) {
+      pending = {...pending,serviceHold:true,serviceHoldPath:cp.serviceHoldPath};
+    }
     const current = canonicalPath(location.pathname);
 
     const retryNavigation = pending.stage === 'opening' && pending.recoveryFrom === current && current !== '/';
@@ -417,7 +464,7 @@
   }
   async function initializeSettings() {
     try {
-      const [result,library,timingResult] = await Promise.all([sendSettings({type:'tab-prompt-get'}),sendSettings({type:'preset-list'}),sendSettings({type:'tab-timing-get'})]);
+      const [result,library,timingResult,runResult] = await Promise.all([sendSettings({type:'tab-prompt-get'}),sendSettings({type:'preset-list'}),sendSettings({type:'tab-timing-get'}),sendSettings({type:'tab-run-get'})]);
       renderLibrary(library);
       tabId = result.tabId;
       if (!Number.isInteger(tabId)) throw new Error('Missing browser tab ID');
@@ -427,8 +474,26 @@
       if (timingResult.tabId !== tabId) throw new Error('Timing settings tab mismatch.');
       timings = AutoContinueTiming.validate(timingResult.timings);
       loadTimings(); loadTab();
+      if (runResult.tabId !== tabId) throw new Error('Run tab mismatch.');
+      let run = runResult.run;
+      if (startupStopped || stoppedHere()) {
+        startupStopped = true; enabled = false;
+        await sendSettings({type:'tab-run-stop',tabId});
+        clearMarker();
+      } else {
+        const legacy = readMarker();
+        if (run === null && legacy?.tabId === tabId &&
+            ['opening','prepared','submitted','accepted','watch','retry'].includes(legacy.stage)) {
+          // Migrate an already-enabled same-tab run once. Never override a durable Stop.
+          run = (await sendSettings({type:'tab-run-arm',tabId})).run;
+          runEpoch = run.epoch;
+          sessionStorage.setItem(markerKey,JSON.stringify({...legacy,runEpoch}));
+        }
+        runEpoch = run?.armed ? run.epoch : null;
+        if (run?.armed) restore(run);
+        else { enabled = false; clearMarker(); }
+      }
       settingsReady = true; syncControls();
-      if (!startupStopped) restore(); else clearMarker();
     } catch (err) {
       settingsReady = false;
       saved.textContent = 'Tab settings unavailable: ' + err.message;
@@ -530,7 +595,7 @@
       watchdogAt:retryAt,starter:false,starterText:null,starterPreset:null,expected:null,
       baseline:null,userBaseline:null,acceptedUser:null,recoveryFrom:null,recoveryDraft:null};
     // Keep an in-memory deadline even when session storage is temporarily failing.
-    try { saveMarker(next); } catch (_) { handoff = {...handoff,...next,tabId,updated:now}; }
+    try { saveMarker(next); } catch (_) { handoff = {...handoff,...next,tabId,runEpoch,updated:now}; checkpointRun(handoff); }
     show('Paused: '+reason+'; retry armed');
   }
   function retryPaused(now,e,working,a) {
@@ -552,17 +617,38 @@
     }
     rollover(e,true);
   }
-  function stop(s = 'Off') { startupStopped = true; enabled = false; try { clearMarker(); } catch (_) {} show(s); }
-  function arm() {
-    if (enabled) return;
+  async function persistStop() {
+    if (!stopPending || stopWriting || !Number.isInteger(tabId)) return;
+    stopWriting = true;
+    try { await sendSettings({type:'tab-run-stop',tabId}); stopPending = false; }
+    catch (_) { /* retry during polling, without resuming work */ }
+    finally { stopWriting = false; syncControls(); }
+  }
+  function stop(s = 'Off') {
+    stopRevision++; startupStopped = true; enabled = false; runEpoch = null; stopPending = true;
+    setStoppedHere(true); try { clearMarker(); } catch (_) {}
+    show(s); void persistStop();
+  }
+  async function arm() {
+    if (enabled || runCommand || stopPending) return;
     if (!settingsReady) return show('Wait for tab settings to load');
     if (savingPrompt || dirty || savingTimings || timingDirty) return show('Save this tab’s prompt and timing settings before enabling');
     const current = canonicalPath(location.pathname);
     // On the new-chat home, use the same verified starter pipeline as rollover.
     // Existing conversations resume instead of receiving a duplicate onboarding prompt.
     if (current === '/' && !startingPrompt.trim()) return show('Save a starting prompt or select a saved preset before enabling a new chat');
-    const e = editor();
+    const requestedAt = stopRevision;
+    runCommand = true; syncControls();
     try {
+      const result = await sendSettings({type:'tab-run-arm',tabId});
+      if (result.tabId !== tabId || !result.run?.armed) throw new Error('Could not acquire run lease.');
+      if (stopRevision !== requestedAt) { stopPending = true; await persistStop(); return; }
+      runEpoch = result.run.epoch; setStoppedHere(false); startupStopped = false;
+      const e = editor();
+      if (canonicalPath(location.pathname) !== current) {
+        enabled = true; count = 0; clearMarker();
+        return pauseRecovery('Conversation changed while enabling',true);
+      }
       if (current === '/' && e && (draftVal(e) || hasAttachment(e))) {
         startupStopped = false; enabled = true; count = 0; clearMarker();
         return pauseRecovery('Existing draft or attachment preserved',true);
@@ -575,9 +661,13 @@
       } else {
         saveMarker({stage:'watch',path,count,rolledAt,watchdogProgress:signature(last)}); show('Looking for a finished response');
       }
-    } catch (err) { enabled = true; pauseRecovery('Could not enable: ' + err.message); }
+    } catch (err) {
+      if (stopRevision !== requestedAt) { stopPending = true; await persistStop(); }
+      else if (runEpoch) { enabled = true; pauseRecovery('Could not enable: ' + err.message); }
+      else show('Could not enable; retrying settings connection');
+    } finally { runCommand = false; syncControls(); }
   }
-  toggle.addEventListener('click', () => enabled ? stop() : arm());
+  toggle.addEventListener('click', () => { if (!runCommand) enabled ? stop() : void arm(); });
   // Firefox can emit a trusted beforeinput during our synchronous execCommand.
   // Scope the exception to this exact editor and operation, not a time window.
   let insertingEditor = null;
@@ -846,14 +936,19 @@
   },true);
   function poll() {
     try { ensurePanel(); } catch (_) { /* UI recovery must not interrupt automation. */ }
+    if (stopPending) void persistStop();
     try { tick(); }
     catch(e) { try { pauseRecovery('Error: ' + e.message); } catch (_) {} }
     finally { setTimeout(poll,ms('poll')); }
   }
   setTimeout(poll,ms('poll'));
   api?.runtime?.onMessage.addListener((m,_sender,reply) => {
-    if (m.type === 'continue-start') arm(); else if (m.type === 'continue-stop') stop();
+    if (m.type === 'continue-health') { reply({alive:true}); return; }
+    const snapshot = () => ({enabled,count,status,ready:settingsReady && !runCommand && !stopPending && !savingPrompt && !dirty && !savingTimings && !timingDirty});
+    if (m.type === 'continue-start') { void arm().then(()=>reply(snapshot())); return true; }
+    if (m.type === 'continue-stop') stop();
     else if (m.type !== 'continue-status') return;
-    reply({enabled,count,status,ready:settingsReady && !savingPrompt && !dirty && !savingTimings && !timingDirty});
+    reply(snapshot());
   });
+  globalThis.__autoContinueController = true;
 })();
