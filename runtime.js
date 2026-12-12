@@ -1,5 +1,5 @@
 "use strict";
-function createRuntime({id,store,decide,observe,execute,clock=Date.now,onStatus=()=>{}}){
+function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),clock=Date.now,onStatus=()=>{}}){
  let running=null,stopped=false,stopPending=false,stopWrite=null,stopAt=0,generation=0,epoch=null,blockedEpoch=null,first=true,status="Initializing";
  const report=s=>{status=s;try{onStatus(s)}catch{}};
  const current=g=>!stopped&&generation===g;
@@ -35,6 +35,7 @@ function createRuntime({id,store,decide,observe,execute,clock=Date.now,onStatus=
    if(canonical(saved)!==canonical(next))await store.checkpoint(id,lease,record.revision,next);
    if(current(g))report(d.reason||"Waiting");return;
   }
+  Object.assign(next,prepareIntent(d.action,{prior,next,before,settings:record.settings,epoch:lease}));
   const committed=await store.checkpoint(id,lease,record.revision,next);
   if(!current(g))return;
   const authorized=await store.authorize(id,lease,committed.revision);

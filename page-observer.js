@@ -49,7 +49,7 @@ function readPage(document,env){
  const route=env.pathname, supported=route==="/"||/^\/c\/[^/]+\/?$/.test(route);
  const login=all("a[href*='/auth/login'],button[data-testid='login-button']").length>0;
  const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress']").length>0;
- return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,composerKey:editorOk?env.identity(editable):null,
+ return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:/^\/c\/[^/]+\/?$/.test(route)?route.replace(/\/$/,""):null,composerKey:editorOk?env.identity(editable):null,
   composerKnown:editorOk,pageLoaded:document.readyState==="complete"&&!!document.querySelector("main"),
   turnsKnown:!!document.querySelector("main")&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
   generating:stop.length>0?true:editorOk&&stop.length===0&&completion?false:editorOk&&route==="/"&&turns.length===0?false:undefined,

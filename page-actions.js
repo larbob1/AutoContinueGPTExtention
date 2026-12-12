@@ -7,6 +7,20 @@ function createPageActions({read,classify,effects}){
   const signature=JSON.stringify(raw);
   if(signature!==lastSignature){lastSignature=signature;revision++}
   let evidence=op;
+  // Never restore draft ownership from a previous document.
+  if(!op.submitted&&["verify","response"].includes(prior.phase)&&
+     typeof prior.intentConversation==="string"&&prior.intentConversation===raw.conversationKey&&
+     typeof prior.intentUser==="string"&&prior.intentUser&&raw.turnsKnown===true){
+   const turns=raw.turns||[],i=turns.findIndex(t=>t.role==="user"&&t.id===prior.intentUser);
+   const previous=turns[i+1],candidate=turns[i+2];
+   const expected=prior.expectedKind==="start"?prior.startingPrompt:prior.repeatingPrompt;
+   if(i>=0&&previous?.role==="assistant"&&previous.id===prior.intentAssistant&&
+      candidate?.role==="user"&&candidate.text===expected&&
+      turns.filter(t=>t.role==="user").at(-1)?.id===candidate.id){
+    evidence={pageId:raw.pageId,composerKey:raw.composerKey,baselineKnown:true,
+      baselineUserId:prior.intentUser,baselineAssistantId:prior.intentAssistant,submitted:true,owned:false};
+   }
+  }
   // A starter can move from home to a conversation without replacing the
   // document. Require the first matching user turn and the same document.
   if(op.submitted&&op.startedBlank&&op.documentId&&op.documentId===raw.documentId&&
@@ -15,10 +29,19 @@ function createPageActions({read,classify,effects}){
    evidence={...op,pageId:raw.pageId,composerKey:raw.composerKey};
   }
   const observed=classify({...raw,guardToken:String(revision)},prior,evidence);
-  if(prior.phase==="response"&&!observed.accepted)observed.responseComplete=false;
+  if(prior.phase==="response"&&(!observed.accepted||observed.latestAssistantId===evidence.baselineAssistantId))observed.responseComplete=false;
   return {raw,observed};
  }
  function observe(prior){return snapshot(prior).observed}
+ function prepareIntent(action,ctx){
+  const clear={intentConversation:null,intentUser:null,intentAssistant:null};
+  if(!["send-start","send-repeat","retry-send"].includes(action))return clear;
+  const {raw,observed:o}=snapshot(ctx.prior);
+  if(o.guardToken!==ctx.before.guardToken||!o.ownedDraft||!o.exactPrompt||
+     o.newTurn!==false||!op.baselineKnown)throw Error("Submission evidence changed");
+  if(typeof raw.conversationKey!=="string"||!raw.conversationKey||!op.baselineUserId||!op.baselineAssistantId)return clear;
+  return {intentConversation:raw.conversationKey,intentUser:op.baselineUserId,intentAssistant:op.baselineAssistantId};
+ }
  function execute(action,ctx){
   const {prior,next,settings,before}=ctx;
   const {raw,observed:o}=snapshot(prior);
@@ -62,7 +85,7 @@ function createPageActions({read,classify,effects}){
   }
   return false;
  }
- return {observe,execute};
+ return {observe,execute,prepareIntent};
 }
 function createDomEffects({document,window,read}){
  const visible=e=>!!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']");

@@ -26,7 +26,7 @@ function createStore({storage,makeId,clock=Date.now}){
   }
   const expect=(old,rev)=>{if(old.revision!==rev)throw Error("Stale state; refresh before retry")};
   const lease=(old,epoch)=>old.enabled&&typeof epoch==="string"&&old.epoch===epoch;
-  const textFields=["phase","stableKey","expectedKind","operationPage","recoveryPage"];
+  const textFields=["phase","stableKey","expectedKind","operationPage","recoveryPage","intentConversation","intentUser","intentAssistant"];
   const numberFields=["stableSince","stableAt","attempts","deadline","retryAt","cooldownUntil","recoveryAttempts"];
   function checkpoint(raw){
     if(!raw||!["idle","prepare","verify","response","recover"].includes(raw.phase))throw Error("Invalid checkpoint phase");
@@ -37,6 +37,8 @@ function createStore({storage,makeId,clock=Date.now}){
     for(const k of numberFields)if(Object.hasOwn(raw,k)){
       if(raw[k]!==null&&(!Number.isFinite(raw[k])||raw[k]<0))throw Error("Invalid checkpoint "+k);clean[k]=raw[k];
     }
+    const ids=["intentConversation","intentUser","intentAssistant"];
+    if(ids.some(k=>clean[k]!=null)&&(!ids.every(k=>typeof clean[k]==="string"&&clean[k].length>0)||!/^\/c\/[^/]+$/.test(clean.intentConversation)))throw Error("Invalid submission evidence");
     if(Object.hasOwn(raw,"serviceHold")){if(typeof raw.serviceHold!=="boolean")throw Error("Invalid service hold");clean.serviceHold=raw.serviceHold}
     if(["prepare","verify","response"].includes(clean.phase)&&(!Number.isFinite(clean.deadline)||clean.deadline<=0))throw Error("Missing operation deadline");
     if(["prepare","verify"].includes(clean.phase)&&(!["start","repeat"].includes(clean.expectedKind)||!clean.operationPage))throw Error("Missing operation identity");
