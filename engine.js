@@ -32,9 +32,7 @@
     }
     // Legacy or missing state cannot prove a previous Send was not accepted.
     // Wait for a safe new-chat recovery, not an immediate repeated submission.
-    if (checkpoint) {
-      next.stage='recover';next.recoverPage=s.page;next.nextAt=now+ms(t,'recoveryRetry');
-    }
+    next.stage='recover';next.recoverPage=s.page;next.nextAt=now+ms(t,'recoveryRetry');
     return next;
   }
   function decide(run,s,t,now,starter) {
@@ -103,7 +101,7 @@
     if (now>=r.deadline) return recover('No progress; opening new chat');
     if (r.stage==='verify') {
       const userChanged=changed(r.user,sig(s.user));
-      const assistantChanged=changed(r.assistant,sig(s.assistant));
+      const assistantChanged=changed(r.assistant,sig(s.assistant)) || (!!s.assistant?.hash && s.assistant.hash!==r.assistantHash);
       const matchingUser=userChanged && s.user?.hash===r.expected;
       if (s.editor && !draft && !s.attachment) r.cleared=true;
       if (s.busy && !s.error && now-r.sentAt<=ms(t,'evidenceGrace')) r.seenBusy=true;
@@ -111,7 +109,7 @@
         r.accepted=true;r.count++;r.deadline=now+ms(t,'watchdog');
       }
       const complete=r.accepted && !s.busy && !s.error && r.cleared &&
-        s.assistant?.key && s.afterUser && (assistantChanged || r.seenBusy) &&
+        s.assistant?.key && s.afterUser && (assistantChanged || (r.seenBusy && matchingUser)) &&
         now-r.quiet>=ms(t,'responseSettle') && (!r.starter || !s.home || s.temporary);
       if (complete) {
         r=fresh(s,t,now,r.count);
@@ -133,7 +131,7 @@
     }
     if (r.stage==='prepare') {
       if (!expected || r.expected!==expected || blocked || !s.editor || s.busy ||
-          changed(r.user,sig(s.user)) || changed(r.assistant,sig(s.assistant))) {
+          r.user!==sig(s.user) || r.assistant!==sig(s.assistant) || r.assistantHash!==(s.assistant?.hash||'')) {
         if (blocked) return result('Waiting: draft or attachment preserved');
         if (s.busy) return result('Waiting: active response');
         if (s.editor && !draft && !s.attachment && now-r.preparedAt>=ms(t,'insertRetry')) {
@@ -165,7 +163,7 @@
     if (now-r.quiet<ms(t,start?'newChatSettle':'responseSettle')) return result('Response / new chat settling');
     const h=hash(start?starter:FOLLOWUP);
     r={...r,stage:'prepare',starter:start,expected:h,owned:h,user:sig(s.user),assistant:sig(s.assistant),
-      preparedAt:now,nextAt:now,attempt:0};
+      assistantHash:s.assistant?.hash||'',preparedAt:now,nextAt:now,attempt:0};
     return result('Preparing prompt',{type:'insert',starter:start});
   }
   globalThis.AutoContinueEngine=Object.freeze({FOLLOWUP,hash,norm,fresh,restore,decide});
