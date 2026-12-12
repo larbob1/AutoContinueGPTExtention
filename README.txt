@@ -1,5 +1,7 @@
 ChatGPT Auto Continue 9.0.0
 
+Firefox is the primary supported browser. Chromium is a secondary compatibility package for other users.
+
 A simple per-tab continuation tool. Four controller stages: wait for a
 finished assistant response, prepare the prompt, verify submission, and
 recover by starting a new chat. Recoverable failures do not disable a run.
@@ -48,8 +50,8 @@ node tests/panel.test.cjs, and node tests/lifecycle.test.cjs.
 Build with python3 scripts/package.py.
 The release workflow additionally loads the actual packaged Chromium
 extension with Playwright and the packaged Firefox add-on with Selenium.
-Both use a controlled offline ChatGPT-like page and must pass before
-publication. These tests verify browser integration, not compatibility
+Both use a controlled offline ChatGPT-like page. Firefox integration is
+mandatory for publication; Chromium coverage is secondary and non-blocking. These tests verify browser integration, not compatibility
 with every live ChatGPT UI change. Live ChatGPT testing in Firefox
 remains required. No infinite-operation guarantee is possible if the browser
 or service is unavailable.
