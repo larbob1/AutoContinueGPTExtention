@@ -30,6 +30,13 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run real Chromium extension integration test
         run: node tests/browser.test.cjs
+      - name: Install Firefox integration test dependency
+        run: |
+          python3 -m venv .firefox-test-env
+          .firefox-test-env/bin/pip install selenium==4.29.0
+          firefox --version
+      - name: Run real Firefox extension integration test
+        run: .firefox-test-env/bin/python tests/firefox.test.py
       - uses: actions/upload-artifact@v4
         with:
           name: browser-packages
