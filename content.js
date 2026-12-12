@@ -2,7 +2,6 @@
   // A DOM node is not proof that the controller is alive. Prevent duplicate
   // controllers in this document's extension world, but replace orphaned panels.
   if (globalThis.__autoContinueController) return;
-  globalThis.__autoContinueController = true;
   document.getElementById('auto-continue-v8')?.remove();
   const followup = 'great lets continue';
   const api = globalThis.browser || globalThis.chrome;
@@ -13,7 +12,7 @@
   }
   const markerKey = 'auto-continue-v83-run';
   const stopKey = 'auto-continue-explicit-stop-v1';
-  let runEpoch = null, runCommand = false, stopPending = false;
+  let runEpoch = null, runCommand = false, stopPending = false, stopWriting = false;
   function stoppedHere() {
     try { return sessionStorage.getItem(stopKey) === String(tabId); } catch (_) { return false; }
   }
@@ -26,9 +25,11 @@
   function checkpointRun(next) {
     if (!runEpoch || !enabled || startupStopped) return;
     const epoch = runEpoch;
-    void sendSettings({type:'tab-run-checkpoint',tabId,epoch,checkpoint:next})
+    const checkpoint = {tabId,path:next.path,updated:next.updated,count:next.count,
+      watchdogAt:next.watchdogAt,serviceHold:!!next.serviceHold,serviceHoldPath:next.serviceHoldPath||null};
+    void sendSettings({type:'tab-run-checkpoint',tabId,epoch,checkpoint})
       .then(result => {
-        if (runEpoch === epoch && !startupStopped && !result.run?.armed) {
+        if (runEpoch === epoch && !startupStopped && result.run?.armed === false) {
           startupStopped = true; enabled = false; runEpoch = null; setStoppedHere(true);
           try { clearMarker(); } catch (_) {}
           show('Off');
@@ -594,7 +595,7 @@
       watchdogAt:retryAt,starter:false,starterText:null,starterPreset:null,expected:null,
       baseline:null,userBaseline:null,acceptedUser:null,recoveryFrom:null,recoveryDraft:null};
     // Keep an in-memory deadline even when session storage is temporarily failing.
-    try { saveMarker(next); } catch (_) { handoff = {...handoff,...next,tabId,updated:now}; }
+    try { saveMarker(next); } catch (_) { handoff = {...handoff,...next,tabId,runEpoch,updated:now}; checkpointRun(handoff); }
     show('Paused: '+reason+'; retry armed');
   }
   function retryPaused(now,e,working,a) {
@@ -617,9 +618,11 @@
     rollover(e,true);
   }
   async function persistStop() {
-    if (!stopPending || !Number.isInteger(tabId)) return;
+    if (!stopPending || stopWriting || !Number.isInteger(tabId)) return;
+    stopWriting = true;
     try { await sendSettings({type:'tab-run-stop',tabId}); stopPending = false; }
     catch (_) { /* retry during polling, without resuming work */ }
+    finally { stopWriting = false; syncControls(); }
   }
   function stop(s = 'Off') {
     startupStopped = true; enabled = false; runEpoch = null; stopPending = true;
@@ -634,12 +637,17 @@
     // On the new-chat home, use the same verified starter pipeline as rollover.
     // Existing conversations resume instead of receiving a duplicate onboarding prompt.
     if (current === '/' && !startingPrompt.trim()) return show('Save a starting prompt or select a saved preset before enabling a new chat');
-    const e = editor();
     runCommand = true; syncControls();
     try {
       const result = await sendSettings({type:'tab-run-arm',tabId});
       if (result.tabId !== tabId || !result.run?.armed) throw new Error('Could not acquire run lease.');
-      runEpoch = result.run.epoch; setStoppedHere(false);
+      if (startupStopped && stopPending) { await persistStop(); return; }
+      runEpoch = result.run.epoch; setStoppedHere(false); startupStopped = false;
+      const e = editor();
+      if (canonicalPath(location.pathname) !== current) {
+        enabled = true; count = 0; clearMarker();
+        return pauseRecovery('Conversation changed while enabling',true);
+      }
       if (current === '/' && e && (draftVal(e) || hasAttachment(e))) {
         startupStopped = false; enabled = true; count = 0; clearMarker();
         return pauseRecovery('Existing draft or attachment preserved',true);
@@ -936,8 +944,9 @@
     if (m.type === 'continue-health') { reply({alive:true}); return; }
     const snapshot = () => ({enabled,count,status,ready:settingsReady && !runCommand && !stopPending && !savingPrompt && !dirty && !savingTimings && !timingDirty});
     if (m.type === 'continue-start') { void arm().then(()=>reply(snapshot())); return true; }
-    if (m.type === 'continue-stop') { if (!runCommand) stop(); }
+    if (m.type === 'continue-stop') stop();
     else if (m.type !== 'continue-status') return;
     reply(snapshot());
   });
+  globalThis.__autoContinueController = true;
 })();
