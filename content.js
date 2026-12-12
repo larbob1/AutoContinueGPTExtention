@@ -171,10 +171,41 @@
   const changed = (a,b) => !a || differs(signature(a),b);
   let enabled = false, count = 0, status = 'Off', phase = 'watch', last, before, path, quiet, deadline, sawBusy, draft, sendTime;
   const host = document.createElement('div'); host.id = 'auto-continue-v8';
-  host.style.cssText = 'position:fixed;right:14px;top:76px;z-index:2147483647;';
+  // Reattach the same host (and its existing listeners/state) after a page rerender.
+  const panelStyles = Object.freeze({
+    position:'fixed', right:'14px', top:'76px', 'z-index':'2147483647',
+    display:'block', visibility:'visible', opacity:'1', 'pointer-events':'auto'
+  });
+  let observedRoot = null, panelObserver = null;
+  function ensurePanel() {
+    const root = document.documentElement;
+    if (!root) return;
+    if (root !== observedRoot) {
+      observedRoot = root;
+      if (panelObserver) {
+        panelObserver.disconnect();
+        panelObserver.observe(document,{childList:true});
+        panelObserver.observe(root,{childList:true});
+        panelObserver.observe(host,{attributes:true,attributeFilter:['hidden','style']});
+      }
+    }
+    for (const [name,value] of Object.entries(panelStyles)) {
+      if (host.style.getPropertyValue(name) !== value || host.style.getPropertyPriority(name) !== 'important')
+        host.style.setProperty(name,value,'important');
+    }
+    if (host.hidden) host.hidden = false;
+    if (host.parentNode !== root) root.append(host);
+  }
+  function startPanelMonitor() {
+    panelObserver = new MutationObserver(() => {
+      try { ensurePanel(); } catch (_) { /* The next poll retries. */ }
+    });
+    observedRoot = null;
+    ensurePanel();
+  }
   const shadow = host.attachShadow({mode:'open'});
   shadow.innerHTML = `<style>:host{all:initial}div{font:12px system-ui,sans-serif;background:#222;color:#fff;padding:9px 11px;border-radius:9px;box-shadow:0 2px 12px #0005;max-width:300px;max-height:calc(100vh - 100px);overflow:auto}button{font:inherit;border:0;border-radius:5px;padding:5px 10px;cursor:pointer;background:#fff;color:#222;margin-left:8px}p{margin:6px 0 0;overflow-wrap:anywhere}details{margin-top:7px}summary{cursor:pointer}select{box-sizing:border-box;width:100%;margin-top:6px;font:inherit;padding:5px}textarea{box-sizing:border-box;width:100%;min-width:230px;min-height:76px;margin-top:6px;font:inherit;color:#222;background:#fff;border-radius:4px;padding:5px;resize:vertical}input{box-sizing:border-box;width:100%;margin-top:6px;font:inherit;padding:5px;color:#222;background:#fff;border-radius:4px}button:disabled{opacity:.5;cursor:default}.actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}.actions button{margin:0}small{display:block;margin-top:4px;color:#ddd}</style><div><strong>Auto Continue</strong><button type="button">Enable</button><p role="status">Off</p><details><summary>New chat settings</summary><label>Saved agent presets<select id="preset"><option value="custom">Custom prompt</option></select></label><label>Preset name<input id="preset-name" maxlength="100" placeholder="Name your agent"></label><label>Starting prompt<textarea placeholder="Enter your agent’s starting prompt"></textarea></label><section class="actions"><button type="button" id="create" disabled>Save new preset</button><button type="button" id="update" disabled>Update preset</button><button type="button" id="delete" disabled>Delete preset</button></section><small id="library-status" role="status">Loading preset library…</small><section class="actions"><button type="button" id="save" disabled>Save to this tab</button><button type="button" id="revert" disabled>Restore tab prompt</button></section><small id="saved">Loading this tab’s settings…</small></details><details id="timing-settings"><summary>Timing settings</summary><small>All values are in seconds (1200 = 20 minutes). Stop AutoContinue before editing. Settings apply only to this tab.</small><section id="timing-fields"></section><section class="actions"><button type="button" id="timing-save" disabled>Save timings</button><button type="button" id="timing-reset" disabled>Reset defaults</button><button type="button" id="timing-revert" disabled>Discard edits</button></section><small id="timing-status" role="status">Loading timings…</small></details><details><summary>Diagnostics</summary><button type="button" id="copylog">Copy diagnostic log</button><textarea id="diagnostics" readonly aria-label="Diagnostic log"></textarea></details></div>`;
-  document.documentElement.append(host);
+  startPanelMonitor();
   const toggle = shadow.querySelector('button'), info = shadow.querySelector('p');
   const input = shadow.querySelector('textarea'), saved = shadow.querySelector('#saved');
   const saveButton = shadow.querySelector('#save');
@@ -288,7 +319,7 @@
   syncControls();
   const diagnostics = shadow.querySelector('#diagnostics');
   shadow.querySelector('#copylog').addEventListener('click', async () => {
-    const report = ['Auto Continue v8.14.0', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
+    const report = ['Auto Continue v8.14.1', `Status: ${status}; phase=${phase}; enabled=${enabled}; count=${count}; tab=${tabId}; preset=${selectedPreset}`, ...log].join('\n');
     diagnostics.value = report;
     try { await navigator.clipboard.writeText(report); } catch (_) { diagnostics.focus(); diagnostics.select(); }
   });
@@ -814,6 +845,7 @@
     }
   },true);
   function poll() {
+    try { ensurePanel(); } catch (_) { /* UI recovery must not interrupt automation. */ }
     try { tick(); }
     catch(e) { try { pauseRecovery('Error: ' + e.message); } catch (_) {} }
     finally { setTimeout(poll,ms('poll')); }

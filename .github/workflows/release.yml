@@ -21,6 +21,7 @@ jobs:
           node tests/timing.test.cjs
           node tests/watchdog.test.cjs
           node tests/insertion.test.cjs
+          node tests/panel.test.cjs
       - name: Package both browsers
         run: python3 scripts/package.py
       - uses: actions/upload-artifact@v4
