@@ -67,6 +67,17 @@
         const safe = {tabId:id,path:checkpoint.path,updated:checkpoint.updated,
           count:Number(checkpoint.count)||0,watchdogAt:checkpoint.watchdogAt,
           serviceHold:!!checkpoint.serviceHold,serviceHoldPath:checkpoint.serviceHoldPath||null};
+        // v9 controller state contains only hashes, flags, route and timers.
+        if (checkpoint.state) {
+          const state=checkpoint.state;
+          if (!['wait','prepare','verify','recover'].includes(state.stage) ||
+              typeof state.path!=='string' || !Number.isFinite(state.deadline))
+            throw new Error('Invalid controller state.');
+          const fields=['stage','path','count','deadline','quiet','progress','busy','fullAt','nextAt',
+            'serviceHold','servicePath','attempt','owned','expected','user','assistant','assistantHash',
+            'seenBusy','cleared','starter','recoverPage','preparedAt','sentAt','accepted'];
+          safe.state=Object.fromEntries(fields.filter(k=>Object.hasOwn(state,k)).map(k=>[k,state[k]]));
+        }
         if (old.checkpoint && old.checkpoint.updated > safe.updated) return {tabId:id,run:old};
         const run = {...old,checkpoint:safe};
         await store.set({[k]:run}); return {tabId:id,run};
@@ -128,7 +139,7 @@
         const current = (await api.storage.session.get(runKey(id)))[runKey(id)];
         if (!current?.armed || current.epoch !== epoch) return;
       }
-      await api.scripting.executeScript({target:{tabId:id,frameIds:[0]},files:['timings.js','content.js']});
+      await api.scripting.executeScript({target:{tabId:id,frameIds:[0]},files:['timings.js','engine.js','content.js']});
     } catch (_) { /* Tab unavailable or transient browser failure: next alarm retries. */ }
     finally { repairing.delete(id); }
   }
