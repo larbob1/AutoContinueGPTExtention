@@ -45,7 +45,8 @@ function runWatchdogTests(source, defaults) {
     const record=()=>{};
     const timings={...config.defaults,...config.overrides};
     const ms=key=>timings[key]*1000, duration=key=>timings[key]+' seconds';
-    let handoff=null;
+    let handoff=null, runEpoch='test-epoch';
+    const checkpointRun=()=>{};
     `+code+`
     saveMarker({stage:'watch',path,count});
     const api={
