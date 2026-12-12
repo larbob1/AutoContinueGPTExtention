@@ -9,7 +9,7 @@ manifest = json.loads((root / "manifest.json").read_text())
 version = manifest["version"]
 out = root / "dist"
 out.mkdir(exist_ok=True)
-files = ["timings.js", "background.js", "content.js", "popup.html", "popup.js", "README.txt"]
+files = ["timings.js", "engine.js", "background.js", "content.js", "popup.html", "popup.js", "README.txt"]
 for browser in ("firefox", "chromium"):
     m = json.loads(json.dumps(manifest))
     extra = {}
