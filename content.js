@@ -320,7 +320,8 @@
     const result=await sendSettings({type:'tab-run-checkpoint',tabId,epoch,checkpoint:{
       tabId,path:state.path,updated:Date.now(),count:state.count,watchdogAt:state.deadline,
       serviceHold:state.serviceHold,serviceHoldPath:state.servicePath,state}});
-    if(!result.run?.armed||result.run.epoch!==epoch)throw Error('Run no longer authorized');
+    if(result.run?.armed===false&&runEpoch===epoch){enabled=false;run=null;runEpoch=null;setStoppedHere(true);show('Off');throw Error('Run stopped');}
+    if(!result.run?.armed||result.run.epoch!==epoch)throw Error('Run state unavailable');
   }
   async function initializeSettings() {
     const revision=stopRevision;
@@ -332,7 +333,7 @@
         enabled=false;stopPending=true;await persistStop();
       } else if(r.run?.armed) {
         runEpoch=r.run.epoch;enabled=true;
-      }
+      } else {enabled=false;runEpoch=null;run=null;}
       startingPrompt=p.value||'';selectedPreset=p.preset||'custom';timings=AutoContinueTiming.validate(timing.timings);
       renderLibrary(library);loadTimings();loadTab();settingsReady=true;
       if(enabled) {
@@ -364,7 +365,8 @@
       if(!reply.run?.armed)throw Error('Enable not confirmed');
       runEpoch=reply.run.epoch;setStoppedHere(false);enabled=true;
       run=E.fresh(snapshot(),timings,Date.now());count=0;phase=run.stage;
-      handledManual=manualVersion;await checkpoint(run,runEpoch);show('Enabled');
+      handledManual=manualVersion;await checkpoint(run,runEpoch);
+      if(enabled&&stopRevision===revision)show('Enabled');
     }catch(error){show((enabled?'Enabled; retrying: ':'Enable not confirmed: ')+error.message);}
     finally{runCommand=false;syncControls();}
   }
@@ -398,14 +400,14 @@
     if(!enabled||epoch!==runEpoch||revision!==stopRevision)return;
     if(manualVersion!==manual)return;
     run=decision.state;phase=run.stage;count=run.count;
-    if(!before.limit&&!run.serviceHold)handledManual=manual;
+    if(before.manual&&decision.status.startsWith('Manual interaction'))handledManual=manual;
     show(decision.status);
     if(!decision.action)return;
     const current=snapshot(),action=decision.action;
     // Re-read live DOM after the asynchronous checkpoint. Never act on stale
     // selectors, a new draft, a service notice, or an intervening manual edit.
     if(current.limit==='usage'||current.path!==before.path||current.manual!==before.manual||
-      current.user.key!==before.user.key||current.assistant.key!==before.assistant.key||
+      current.user.key!==before.user.key||current.user.hash!==before.user.hash||current.assistant.key!==before.assistant.key||current.busy!==before.busy||
       current.assistant.hash!==before.assistant.hash||current.draftHash!==before.draftHash||current.attachment)return;
     if(action.type==='new'){
       if(current.manual||(!startingPrompt.trim())||(current.draftHash&&current.draftHash!==prior.owned))return;
