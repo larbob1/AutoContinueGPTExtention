@@ -24,3 +24,6 @@ No release until real Firefox tests cover send verification, repeated failures, 
 
 ## Panel design
 The new on-page panel is 460px wide, responsive to narrow desktop windows, with a scrollable settings area and always-visible Enable/Stop controls. The dark palette is retained, with distinct primary, secondary, and destructive buttons. It includes saved prompt management, separate starting and repeating prompt fields, explicit draft replacement, recovery information, and diagnostics. The panel is a standalone component with an injected onAction handler and setState updates; it does not yet connect to browser storage or the core engine. Run node tests/panel.test.cjs for validation and button-state contracts; visual and interaction testing in real Firefox is still required.
+
+### Expanded starting-prompt editor
+A small icon opens a responsive editor dialog up to 1000px wide and 780px tall. The original textarea is moved rather than copied, preserving unsaved text and input handlers. Done, Close, and Escape return it to the main panel; saving remains explicit. Editing is disabled while automation is active, and the editor closes if settings become locked. Browser focus behavior and dialog sizing still require real Firefox testing.

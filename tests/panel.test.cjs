@@ -23,6 +23,12 @@ function tests(validateSettings,validatePreset,controls,markup){
  const ids=[...markup.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);
  check("unique control ids",new Set(ids).size===ids.length);
  check("all label targets exist",[...markup.matchAll(/\bfor="([^"]+)"/g)].every(x=>ids.includes(x[1])));
+ check("expand button is accessible",markup.includes('aria-label="Expand starting prompt"')&&markup.includes('aria-haspopup="dialog"'));
+ check("editor dialog is named",markup.includes('<dialog id="starter-dialog" aria-labelledby="starter-dialog-title">'));
+ check("single prompt textarea", [...markup.matchAll(/<textarea id="starter"/g)].length===1);
+ check("expanded editor has a responsive width",markup.includes('min(1000px,calc(100vw - 40px))'));
+ check("both editor destinations exist",ids.includes("starter-slot")&&ids.includes("expanded-slot"));
+ check("editor has explicit close and done controls",ids.includes("close-editor")&&ids.includes("done-editor"));
  return out;
 }
 const results=tests(validateSettings,validatePreset,controls,MARKUP);console.log(`${results.length} panel contract tests passed`);
