@@ -1,0 +1,23 @@
+# AutoContinue: Firefox-only rewrite
+
+This branch is a clean development foundation, not an installable release. The previous implementation is retained on main and in Git history.
+
+## Contract
+- Desktop Firefox only; no Chromium or mobile compatibility layers.
+- Named reusable starting prompts and a customizable repeating prompt.
+- Blank chats send the starting prompt; existing chats continue after a verified finished response.
+- Persist user configuration, enabled state and a per-tab operation checkpoint. No automatic re-enable after an explicit stop.
+- Use a single controller per tab. The browser adapter must persist each operation before acting, verify delivery against the visible conversation, and recheck the current enable lease immediately before side effects.
+- Recovery: 20-minute response deadline; context-full rollover; one retry for a definitively failed send; uncertain submissions are never blindly resent. Failed new-chat recovery retries after 20 minutes.
+- Usage limits are not conversation limits. Hold until confirmed service availability, then cooldown. Never use new chats to bypass service limits.
+- Preserve user drafts unless replacement is explicitly enabled. Never remove attachments automatically.
+- Prefer DOM observation over rapid polling; use a low-frequency alarm to check controller health. Report failures and waiting reasons without logging prompts.
+- Browser restart, tab restoration, suspended tabs, site changes, and manual stops require integration tests.
+
+## Current implementation
+core.js is a pure decision function. Its observations (including accepted, definiteSendFailure, responseComplete and pageId) are adapter contracts, not implemented live DOM detectors. Actions are intentions only. The adapter must supply reliable evidence, atomically checkpoint operations, and handle navigation and failure; it must not infer acceptance merely from an empty composer. New chat confirmation requires a fresh document or verified unique chat identity. Recovery cooldown currently applies before checking new chat confirmation; the adapter should wake on confirmed navigation and a later cycle should improve that behavior.
+
+Run: node tests/core.test.cjs
+
+## Release gate
+No release until real Firefox tests cover send verification, repeated failures, reload/restart, intentional stop, chat rollover, usage-limit waiting, drafts, and long-running operation. No claims of guaranteed uptime.
