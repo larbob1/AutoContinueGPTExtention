@@ -1,0 +1,75 @@
+"use strict";
+function createStore({storage,makeId,clock=Date.now}){
+  if(!storage||typeof makeId!=="function")throw Error("Storage and ID generator required");
+  let queue=Promise.resolve();
+  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
+  const prefix="autocontinue:v1:";
+  const defaults=()=>({startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false});
+  const tabKey=id=>{if(typeof id!=="string"||!/^[a-zA-Z0-9-]{1,100}$/.test(id))throw Error("Invalid session identity");return prefix+"tab:"+id};
+  const libraryKey=prefix+"library";
+  const get=async key=>(await storage.get(key))[key];
+  const put=(key,value)=>storage.set({[key]:value});
+  function settings(s){
+    if(!s||typeof s.startingPrompt!=="string"||!s.startingPrompt.trim()||typeof s.repeatingPrompt!=="string"||!s.repeatingPrompt.trim()||typeof s.replaceDraft!=="boolean")throw Error("Both prompts and explicit draft policy required");
+    return {startingPrompt:s.startingPrompt,repeatingPrompt:s.repeatingPrompt,replaceDraft:s.replaceDraft};
+  }
+  function empty(){return {version:1,revision:0,settings:defaults(),enabled:false,epoch:null,checkpoint:null}}
+  async function tab(id){
+    const k=tabKey(id),v=await get(k);
+    if(v===undefined)return empty();
+    if(v?.version!==1||!Number.isSafeInteger(v.revision)||v.revision<0||typeof v.enabled!=="boolean"||!v.settings||typeof v.settings.startingPrompt!=="string"||typeof v.settings.repeatingPrompt!=="string"||typeof v.settings.replaceDraft!=="boolean"||(v.enabled&&(typeof v.epoch!=="string"||!v.epoch)))throw Error("Invalid stored tab state; refusing automation");
+    return v;
+  }
+  async function save(id,old,patch){
+    const next={...old,...patch,revision:old.revision+1};
+    await put(tabKey(id),next);return next;
+  }
+  const expect=(old,rev)=>{if(old.revision!==rev)throw Error("Stale state; refresh before retry")};
+  const lease=(old,epoch)=>old.enabled&&typeof epoch==="string"&&old.epoch===epoch;
+  const textFields=["phase","stableKey","expectedKind","operationPage","recoveryPage"];
+  const numberFields=["stableSince","stableAt","attempts","deadline","retryAt","cooldownUntil"];
+  function checkpoint(raw){
+    if(!raw||!["idle","prepare","verify","response","recover"].includes(raw.phase))throw Error("Invalid checkpoint phase");
+    const clean={};
+    for(const k of textFields)if(Object.hasOwn(raw,k)){
+      if(raw[k]!==null&&(typeof raw[k]!=="string"||raw[k].length>1024))throw Error("Invalid checkpoint "+k);clean[k]=raw[k];
+    }
+    for(const k of numberFields)if(Object.hasOwn(raw,k)){
+      if(raw[k]!==null&&(!Number.isFinite(raw[k])||raw[k]<0))throw Error("Invalid checkpoint "+k);clean[k]=raw[k];
+    }
+    if(Object.hasOwn(raw,"serviceHold")){if(typeof raw.serviceHold!=="boolean")throw Error("Invalid service hold");clean.serviceHold=raw.serviceHold}
+    if(["prepare","verify","response"].includes(clean.phase)&&(!Number.isFinite(clean.deadline)||clean.deadline<=0))throw Error("Missing operation deadline");
+    if(["prepare","verify"].includes(clean.phase)&&(!["start","repeat"].includes(clean.expectedKind)||!clean.operationPage))throw Error("Missing operation identity");
+    if(clean.phase==="recover"&&(!clean.recoveryPage||!Number.isFinite(clean.retryAt)))throw Error("Missing recovery checkpoint");
+    return clean;
+  }
+  async function library(){
+    const v=await get(libraryKey);
+    if(v===undefined)return {revision:0,items:[]};
+    if(!Number.isSafeInteger(v?.revision)||!Array.isArray(v.items)||v.items.some(x=>typeof x?.id!=="string"||typeof x?.name!=="string"||typeof x?.prompt!=="string"))throw Error("Invalid saved prompt library");
+    return v;
+  }
+  return {
+    read:id=>serial(()=>tab(id)),
+    saveSettings:(id,revision,value)=>serial(async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Stop before editing");return save(id,old,{settings:settings(value)})}),
+    arm:(id,revision)=>serial(async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Already enabled");settings(old.settings);const epoch=makeId();if(typeof epoch!=="string"||!epoch||epoch===old.epoch)throw Error("Invalid new lease");return save(id,old,{enabled:true,epoch,checkpoint:null})}),
+    stop:id=>serial(async()=>{const old=await tab(id);return save(id,old,{enabled:false,epoch:null,checkpoint:null})}),
+    checkpoint:(id,epoch,revision,value)=>serial(async()=>{const old=await tab(id);if(!lease(old,epoch))throw Error("Run stopped or replaced");expect(old,revision);return save(id,old,{checkpoint:{updated:clock(),state:checkpoint(value)}})}),
+    authorize:(id,epoch,revision)=>serial(async()=>{const old=await tab(id);return lease(old,epoch)&&old.revision===revision}),
+    listPresets:()=>serial(library),
+    savePreset:(revision,value)=>serial(async()=>{
+      const old=await library();expect(old,revision);
+      const name=typeof value?.name==="string"?value.name.trim():"";
+      if(!name||name.length>100||typeof value?.prompt!=="string"||!value.prompt.trim())throw Error("Invalid prompt name or text");
+      const items=old.items.slice(),index=items.findIndex(x=>x.id===value.id);
+      if(value.id!=null&&index<0)throw Error("Preset no longer exists");
+      if(items.some((x,i)=>i!==index&&x.name.toLowerCase()===name.toLowerCase()))throw Error("Duplicate prompt name");
+      const item={id:index<0?makeId():items[index].id,name,prompt:value.prompt};
+      if(typeof item.id!=="string"||!item.id||(index<0&&items.some(x=>x.id===item.id)))throw Error("Invalid preset identity");
+      if(index<0)items.push(item);else items[index]=item;
+      const next={revision:old.revision+1,items};await put(libraryKey,next);return {...next,preset:item};
+    }),
+    deletePreset:(revision,id)=>serial(async()=>{const old=await library();expect(old,revision);if(!old.items.some(x=>x.id===id))throw Error("Preset no longer exists");const next={revision:old.revision+1,items:old.items.filter(x=>x.id!==id)};await put(libraryKey,next);return next})
+  };
+}
+if(typeof module!=="undefined")module.exports={createStore};
