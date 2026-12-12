@@ -3,7 +3,8 @@
 (()=>{
  const api=browser,makeId=()=>crypto.randomUUID();
  const store=createStore({storage:api.storage.local,makeId});
- const bridge=createFirefoxBridge({api,store,makeId});
+ const scheduler=createActionScheduler({storage:api.storage.session});
+ const bridge=createFirefoxBridge({api,store,makeId,scheduler});
  installBackgroundTransport({api,bridge,report:message=>console.warn("AutoContinue:",message)});
  createProgressSupervisor({api,bridge,watch:progressWatch,report:(message,tabId)=>console.warn("AutoContinue:",message,tabId)});
 })();

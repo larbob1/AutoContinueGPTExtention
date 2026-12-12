@@ -1,5 +1,5 @@
 "use strict";
-function createFirefoxBridge({api,store,makeId}){
+function createFirefoxBridge({api,store,makeId,scheduler=null}){
  const key="autocontinue-tab-identity-v1",prefix="autocontinue-live-lease-v1:";
  const claims=new Map(),blocked=new Set();
  let queue=Promise.resolve();
@@ -29,7 +29,7 @@ function createFirefoxBridge({api,store,makeId}){
   }
   return record;
  }
- const types=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","listPresets","savePreset","deletePreset"]);
+ const types=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
  function handle(message,sender){
   if(!types.has(message?.type))return undefined;
   return serial(async()=>{
@@ -58,6 +58,10 @@ function createFirefoxBridge({api,store,makeId}){
     case "checkpoint":
      if(!record.enabled||blocked.has(id))throw Error("Run is not enabled");
      return store.checkpoint(id,message.epoch,message.revision,message.value);
+    case "acquireAction":
+     if(!scheduler||blocked.has(id)||!record.enabled||!await store.authorize(id,message.epoch,message.revision))return null;
+     if(record.checkpoint?.state?.serviceHold===true)return null;
+     return scheduler.acquire(id);
     case "authorize":
      return !blocked.has(id)&&record.enabled&&await store.authorize(id,message.epoch,message.revision);
    }

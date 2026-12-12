@@ -1,7 +1,7 @@
 "use strict";
 function installBackgroundTransport({api,bridge,report=()=>{}}){
  const channel="autocontinue:state:v1";
- const commands=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","listPresets","savePreset","deletePreset"]);
+ const commands=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
  function listener(message,sender){
   if(message?.channel!==channel)return undefined;
   if(!commands.has(message.type))return Promise.resolve({ok:false,error:"Unsupported state command"});
@@ -52,6 +52,12 @@ function createStateTransport({send}){
   async checkpoint(_id,epoch,revision,value){
    const v=record(await request("checkpoint",{epoch,revision,value}));
    if(!v.enabled||v.epoch!==epoch||v.revision!==revision+1||!v.checkpoint)throw Error("Checkpoint not confirmed");
+   return v;
+  },
+  async acquireAction(_id,epoch,revision){
+   const v=await request("acquireAction",{epoch,revision});
+   if(v===null)return null;
+   if(!v||!Number.isFinite(v.issuedAt)||!Number.isFinite(v.expiresAt)||v.expiresAt<=v.issuedAt)throw Error("Invalid action window");
    return v;
   },
   async authorize(_id,epoch,revision){return (await request("authorize",{epoch,revision}))===true},

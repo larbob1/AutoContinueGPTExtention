@@ -36,6 +36,13 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
    if(canonical(saved)!==canonical(next))await store.checkpoint(id,lease,record.revision,next);
    if(current(g))report(d.reason||"Waiting");return;
   }
+  // Request a short exclusive window before committing an action. A denied
+  // window leaves the previous phase untouched; no send intent is fabricated.
+  const grant=typeof store.acquireAction==="function"?await store.acquireAction(id,lease,record.revision):null;
+  if(!current(g))return;
+  if(typeof store.acquireAction==="function"&&(!grant||clock()>=grant.expiresAt)){
+   report("Waiting for browser-wide action window");return;
+  }
   Object.assign(next,prepareIntent(d.action,{prior,next,before,settings:record.settings,epoch:lease}));
   const committed=await store.checkpoint(id,lease,record.revision,next);
   if(!current(g))return;
@@ -45,11 +52,12 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   const latest=observe(prior),age=clock()-at;
   if(!current(g))return;
   const rollback=()=>store.checkpoint(id,lease,committed.revision,{...only(prior),stableKey:null,stableSince:null,stableAt:null});
-  if(!latest||age<0||age>5000||guard(latest)!==guard(before)||latest.usageLimited===true||latest.manualInteraction||latest.attachment){
+  if(!latest||age<0||age>5000||(grant&&(clock()<grant.issuedAt||clock()>=grant.expiresAt))||guard(latest)!==guard(before)||latest.usageLimited===true||latest.manualInteraction||latest.attachment){
    await rollback();if(current(g))report("Browser changed; rechecking readiness");return;
   }
   // Adapter must synchronously verify target and act. Only false proves no effect.
   if(!current(g))return;
+  if(grant&&(clock()<grant.issuedAt||clock()>=grant.expiresAt)){await rollback();return}
   const applied=execute(d.action,{before:latest,prior,next,settings:record.settings,epoch:lease});
   if(applied===false){await rollback();if(current(g))report("Action not applied; rechecking");return}
   if(applied!==true)throw Error("Uncertain effect");

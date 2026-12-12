@@ -26,6 +26,7 @@
       "state-transport.js",
       "progress-watchdog.js",
       "progress-supervisor.js",
+      "action-scheduler.js",
       "background.js"
     ]
   },
