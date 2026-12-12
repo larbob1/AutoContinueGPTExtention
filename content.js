@@ -348,7 +348,7 @@
   })();
   const author = '[data-message-author-role], [data-conversation-role], [data-turn], [data-chatgpt-search-unit-key]';
   const limitPattern = /^(?:you[’']ve reached the maximum (?:length|number of prompts allowed) for this conversation|you have reached the maximum (?:length|number of prompts allowed) for this conversation|(?:the |this )?conversation is too long|maximum conversation length reached|context (?:window|memory) full|chat memory full)(?:[.!:,\s]|$)/i;
-  const usagePattern = /^(?:you[’']ve (?:reached|hit) (?:your |the )?(?:usage|rate|message|(?:free|plus|pro|go) plan|gpt[- ]?\d[^.]{0,40}?(?:usage|message)) limit|rate limit (?:reached|exceeded)|too many requests|usage limit (?:reached|exceeded)|you have reached your (?:usage|rate|message) limit)(?:[.!:,\s]|$)/i;
+  const usagePattern = /^(?:you[’']ve (?:reached|hit) (?:your |the )?(?:usage|rate|message|(?:free|plus|pro|go) plan|gpt[- ]?\d[^.]{0,40}?(?:usage|message)) limit|rate limit (?:reached|exceeded)|too many requests|usage limit (?:reached|exceeded)|you have reached your (?:usage|rate|message) limit|you[’']ve reached the limit for (?:gpt|your plan)|you[’']ve hit your limit for (?:gpt|your plan)|you[’']ve reached your free plan limit|you[’']ve reached your daily limit|you[’']ve reached your weekly limit)(?:[.!:,\s]|$)/i;
   function notice() {
     const nodes = document.querySelectorAll('[role="alert"], [role="status"], [data-testid*="error" i], [data-testid*="limit" i], main p, main div, main h2, main h3');
     let full = false;
@@ -375,11 +375,14 @@
     if (!settingsReady) return show('Loading new chat settings');
     if (savingPrompt) return show('Saving new chat settings');
     if (dirty) return stop('Stopped: save the selected prompt before rollover');
-    if (!startingPrompt) return stop('Chat full: save a starting prompt, then Enable');
+    if (!startingPrompt.trim()) return stop('Recovery needs a saved starting prompt; save one, then Enable');
     if (!recovery && handoff?.recoveryPending) return show('New chat still blocked; waiting for 20-minute watchdog');
     // Only discard a verified extension-owned draft; never discard user work.
-    const ownedDraft = ['prepared','submitted','accepted'].includes(handoff?.stage) &&
-      !!handoff.expected && normalize(draftVal(e)) === handoff.expected;
+    const currentDraft = normalize(draftVal(e));
+    const ownedDraft = !!currentDraft && (
+      (['prepared','submitted','accepted'].includes(handoff?.stage) && currentDraft === handoff.expected) ||
+      (phase === 'navigating' && handoff?.recoveryFrom === canonicalPath(location.pathname) &&
+        currentDraft === handoff.recoveryDraft));
     if (e && (hasAttachment(e) || (draftVal(e) && !ownedDraft))) {
       if (recovery) {
         saveMarker({watchdogAt:Date.now() + WATCHDOG_INTERVAL});
@@ -393,7 +396,7 @@
       const now = Date.now();
       rolledAt = now;
       saveMarker({rolledAt:now, watchdogAt:now + WATCHDOG_INTERVAL, recoveryPending:true,
-        recoveryFrom:canonicalPath(location.pathname), count, stage:'opening', path:'/', starter:false,
+        recoveryFrom:canonicalPath(location.pathname), recoveryDraft:ownedDraft ? currentDraft : null, count, stage:'opening', path:'/', starter:false,
         starterText:startingPrompt, starterPreset:selectedPreset, expected:null, baseline:null,
         userBaseline:null, sentAt:null, acceptedUser:null, observedExpected:null,
         generationSeen:false, generationStartedAt:null, generationEndedAt:null,
@@ -490,7 +493,7 @@
     if (limit === 'usage') return stop('Usage or rate limit reached');
     if (phase === 'navigating') {
       if (current !== '/' && current !== handoff?.recoveryFrom) return stop('Stopped: conversation changed');
-      if (watchdog(now,e)) return;
+      if (checkedNotice && watchdog(now,e)) return;
       if (now - navigateAt > VERIFY_TIMEOUT) warnWait(now,'new chat navigation pending; watchdog will retry');
       return;
     }
@@ -498,10 +501,10 @@
       if (!routeAllowed(handoff,path,current,now,working,u)) {
         // During a starter redirect, the accepted user can temporarily vanish.
         // Do not adopt a new path without evidence; do not send while held.
-        const provisional = handoff?.starter && ['submitted','accepted'].includes(handoff.stage) && (chatPath(current) || current === '/') && (chatPath(path) || path === '/') && !u.e && now - handoff.sentAt <= Math.max(RESPONSE_TIMEOUT, (handoff.watchdogAt || now) - handoff.sentAt);
+        const provisional = handoff?.starter && ['submitted','accepted'].includes(handoff.stage) && (chatPath(current) || current === '/') && (chatPath(path) || path === '/') && !u.e;
         if (provisional) {
           routeHoldSince ??= now;
-          if (watchdog(now,e)) return;
+          if (checkedNotice && watchdog(now,e)) return;
           return warnWait(now,'starter route settling; waiting for conversation identity');
         }
         record(`Unexpected route: ${routeKind(path)} -> ${routeKind(current)}; stage=${handoff?.stage}; starter=${!!handoff?.starter}`);
@@ -515,17 +518,17 @@
     if (handoff && now - handoff.updated >= 60000) saveMarker({});
     // Visible new assistant text is progress, even during a long generation.
     // A disappearing DOM node or a busy indicator alone is not progress.
-    if (a.e && a.text && !submissionErrorVisible() && (!last?.e || (a.id && last.id && a.id !== last.id) ||
+    if (['watch','submitted','accepted'].includes(handoff?.stage) && a.e && a.text && !submissionErrorVisible() && (!last?.e || (a.id && last.id && a.id !== last.id) ||
         normalize(a.text) !== normalize(last.text))) {
       if (!handoff?.watchdogProgress || differs(handoff.watchdogProgress,a)) {
         saveMarker({watchdogAt:now + WATCHDOG_INTERVAL,watchdogProgress:signature(a)});
       }
     }
-    if (checkedNotice && watchdogDue(handoff,now) && watchdog(now,e)) return;
+    if (checkedNotice && watchdog(now,e)) return;
     if (checkedNotice) {
+      if (limit === 'full' && handoff?.recoveryPending) { fullSince ??= now; return show('New chat still blocked; waiting for 20-minute watchdog'); }
       if (limit === 'full' && !working && handoff?.stage !== 'opening' && !(handoff?.starter && handoff.stage === 'prepared') && !(handoff?.starter && ['submitted','accepted'].includes(handoff.stage) && path === '/')) {
         if (fullSince === null) fullSince = now;
-        if (handoff?.recoveryPending) return show('New chat still blocked; waiting for 20-minute watchdog');
         if (now - fullSince >= ROLLOVER_SETTLE) return rollover(e);
         return show('Chat full; waiting 15 seconds before opening a new chat');
       }
@@ -544,6 +547,7 @@
       if (now - readySince < OPEN_SETTLE) return show('New chat settling (15 seconds)');
       if (now < insertRetryAt) return;
       if (!insert(e)) { insertRetryAt = now + RETRY_DELAY; return warnWait(now,'composer not focused; will recheck in 15 seconds'); }
+      saveMarker({recoveryDraft:null,recoveryFrom:null});
       beginInserted(editor() || e,a,u,now); return show('Starting prompt entered; finding Send');
     }
     if (['recover','confirm','await'].includes(phase)) {
@@ -595,7 +599,7 @@
             return show('Reply complete; waiting for new conversation URL');
           }
           phase = 'watch'; saveMarker({stage:'watch',path,count,starter:false,starterText:null,starterPreset:null,acceptedUser:null,
-            recoveryPending:false,recoveryFrom:null,watchdogAt:now + WATCHDOG_INTERVAL,watchdogProgress:signature(a),
+            recoveryPending:false,recoveryFrom:null,recoveryDraft:null,watchdogAt:now + WATCHDOG_INTERVAL,watchdogProgress:signature(a),
             completedAssistant:signature(a),completedUser:signature(u)});
           show('Reply complete; preparing follow-up');
           return; // Next polling tick starts the next draft, never the same confirmation tick.
