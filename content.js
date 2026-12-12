@@ -4,7 +4,7 @@
  if(globalThis[marker])return;
  globalThis[marker]=true;
  const documentId=crypto.randomUUID(),identities=new WeakMap();
- let sequence=0,manualUntil=0,suspended=false,timer=null,controller,panel;
+ let sequence=0,manualUntil=0,suspended=false,timer=null,loopGeneration=0,controller,panel;
  const identity=e=>{if(!identities.has(e))identities.set(e,documentId+":"+(++sequence));return identities.get(e)};
  const read=()=>readPage(document,{pathname:location.pathname,online:navigator.onLine,
   pageId:documentId+":"+location.pathname,documentId,identity,manualInteraction:suspended||Date.now()<manualUntil});
@@ -20,8 +20,12 @@
   manualUntil=Date.now()+30000;controller.invalidate();
  }
  for(const name of ["beforeinput","pointerdown","keydown","paste","drop"])document.addEventListener(name,manual,true);
- async function loop(){if(suspended)return;try{mount();await controller.tick()}finally{if(!suspended)timer=setTimeout(loop,1000)}}
- window.addEventListener("pagehide",()=>{suspended=true;clearTimeout(timer);controller.invalidate()});
+ async function loop(g=loopGeneration){
+  if(suspended||g!==loopGeneration)return;
+  try{mount();await controller.tick()}catch{console.warn("AutoContinue: content tick failed")}
+  finally{if(!suspended&&g===loopGeneration)timer=setTimeout(()=>loop(g),1000)}
+ }
+ window.addEventListener("pagehide",()=>{suspended=true;loopGeneration++;clearTimeout(timer);controller.invalidate()});
  window.addEventListener("pageshow",e=>{if(e.persisted&&suspended){suspended=false;void loop()}});
  browser.runtime.onMessage.addListener((m)=>{
   if(m?.channel!=="autocontinue:watch:v1")return undefined;

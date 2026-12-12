@@ -65,7 +65,7 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
  }
  function tick(){
   if(running)return running;
-  running=step().catch(()=>{if(!stopped)report("Runtime or storage error; retrying from durable state")}).finally(()=>{running=null});
+  running=step().then(()=>true).catch(()=>{if(!stopped)report("Runtime or storage error; retrying from durable state");return false}).finally(()=>{running=null});
   return running;
  }
  return {tick,stop,resumeAfterArm,getStatus:()=>status};

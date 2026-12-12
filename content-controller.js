@@ -17,7 +17,7 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
    if(!record||!library){await refresh();if(!record||!library)return}
    if(stopPending){await runtime.tick();const r=await store.read(id);if(!r.enabled){stopPending=false;bind(r);report("Off")}return}
    if(localStop)return;
-   await runtime.tick();heartbeatAt=clock();
+   const healthy=await runtime.tick();if(healthy!==false)heartbeatAt=clock();
   })().catch(()=>report("State unavailable; will retry")).finally(()=>{tickPromise=null});
   return tickPromise;
  }

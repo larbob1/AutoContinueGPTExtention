@@ -21,11 +21,16 @@ function installBackgroundTransport({api,bridge,report=()=>{}}){
  api.tabs.onRemoved.addListener(removed);
  return ()=>{api.runtime.onMessage.removeListener(listener);api.tabs.onRemoved.removeListener(removed)};
 }
-function createStateTransport({send}){
+function createStateTransport({send,timeoutMs=8000,timers={set:setTimeout,clear:clearTimeout}}){
  if(typeof send!=="function")throw Error("Missing state transport");
  const channel="autocontinue:state:v1";
  async function request(type,fields={}){
-  const result=await send({...fields,channel,type});
+  let timer;
+  // A timeout is not cancellation or proof that a background write failed.
+  const result=await Promise.race([
+   Promise.resolve().then(()=>send({...fields,channel,type})),
+   new Promise((_,reject)=>{timer=timers.set(()=>reject(Error("State request timed out: "+type)),timeoutMs)})
+  ]).finally(()=>timers.clear(timer));
   if(result?.ok!==true||!Object.hasOwn(result,"value"))throw Error("State request not confirmed: "+type);
   return result.value;
  }
