@@ -11,7 +11,7 @@ async function tests(createActionScheduler,createRuntime){
  check("20 simultaneous requests receive only one window",grants.filter(Boolean).length===1);
  s=make();check("background restart preserves reservation",await s.acquire("other")===null);
  now=5999;check("no early grant",await s.acquire("other")===null);
- now=6000;check("next window available at expiry",(await s.acquire("other")).expiresAt===11000);
+ now=6000;for(let i=1;i<20;i++)await s.cancel("tab-"+i);check("next window available at expiry",(await s.acquire("other")).expiresAt===11000);
  now=5000;check("clock reversal refuses new grant",await s.acquire("other")===null);
  now=11000;fail=true;let error=false;try{await s.acquire("a")}catch{error=true}check("storage failure rejects grant",error);
  check("scheduler recovers after failed write",!!await s.acquire("a"));

@@ -1,21 +1,49 @@
 "use strict";
-function createActionScheduler({storage,clock=Date.now,windowMs=5000}){
+function createActionScheduler({storage,clock=Date.now,windowMs=5000,waiterTtlMs=15000}){
  const key="autocontinue:action-window:v1";
  let tail=Promise.resolve();
+ function serial(fn){const job=tail.then(fn);tail=job.catch(()=>{});return job}
+ function validOwner(owner){return typeof owner==="string"&&owner.length>0&&owner.length<=256}
+ async function load(){
+  const now=clock(),old=(await storage.get(key))[key];
+  if(!Number.isFinite(now)||now<0)throw Error("Invalid clock");
+  if(old===undefined)return {now,state:{version:2,lastClock:now,grant:null,waiters:[]}};
+  // Migrate a previously persisted exclusive window without releasing it early.
+  const state=old?.version===2?old:{version:2,lastClock:old?.issuedAt,grant:old,waiters:[]};
+  const g=state.grant;
+  if(!Number.isFinite(state.lastClock)||!Array.isArray(state.waiters)||
+     (g!==null&&(!validOwner(g?.owner)||!Number.isFinite(g.issuedAt)||!Number.isFinite(g.expiresAt)||g.expiresAt<=g.issuedAt))||
+     state.waiters.some(w=>!validOwner(w?.owner)||!Number.isFinite(w.seenAt)||w.seenAt>state.lastClock)||
+     new Set(state.waiters.map(w=>w.owner)).size!==state.waiters.length)throw Error("Invalid scheduler state");
+  if(now<state.lastClock)return {now,state:null};
+  return {now,state:{...state,lastClock:now,grant:g&&now<g.expiresAt?g:null,waiters:state.waiters.filter(w=>now-w.seenAt<waiterTtlMs)}};
+ }
+ const save=state=>storage.set({[key]:state});
  function acquire(owner){
-  const job=tail.then(async()=>{
-   if(typeof owner!=="string"||!owner)throw Error("Missing scheduler owner");
-   const now=clock(),old=(await storage.get(key))[key];
-   if(!Number.isFinite(now)||now<0)throw Error("Invalid clock");
-   if(old!==undefined&&(!old||!Number.isFinite(old.issuedAt)||!Number.isFinite(old.expiresAt)||old.expiresAt<old.issuedAt))throw Error("Invalid scheduler state");
-   if(old&&(now<old.issuedAt||now<old.expiresAt))return null;
-   const grant={owner,issuedAt:now,expiresAt:now+windowMs};
-   await storage.set({[key]:grant});
-   if(clock()>=grant.expiresAt)return null;
+  return serial(async()=>{
+   if(!validOwner(owner))throw Error("Missing scheduler owner");
+   const {now,state}=await load();if(!state)return null;
+   const waiting=state.waiters.find(w=>w.owner===owner);
+   if(waiting)waiting.seenAt=now;else state.waiters.push({owner,seenAt:now});
+   if(state.grant||state.waiters[0].owner!==owner){await save(state);return null}
+   state.waiters.shift();
+   const grant={owner,issuedAt:now,expiresAt:now+windowMs};state.grant=grant;
+   await save(state);
+   const after=clock();
+   if(after<grant.issuedAt||after>=grant.expiresAt)return null;
    return {issuedAt:grant.issuedAt,expiresAt:grant.expiresAt};
   });
-  tail=job.catch(()=>{});return job;
  }
- return {acquire};
+ function cancel(owner){
+  return serial(async()=>{
+   if(!validOwner(owner))throw Error("Invalid scheduler owner");
+   const {state}=await load();if(!state)return false;
+   state.waiters=state.waiters.filter(w=>w.owner!==owner);
+   // Do not revoke an active reservation early: its original effect may
+   // still be in flight. Cancel only future queue membership.
+   await save(state);return true;
+  });
+ }
+ return {acquire,cancel};
 }
 if(typeof module!=="undefined")module.exports={createActionScheduler};

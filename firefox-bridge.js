@@ -39,6 +39,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
     let tokenError=false;
     try{await putLive(id,null)}catch{tokenError=true}
     const stopped=await store.stop(id);
+    if(scheduler)try{await scheduler.cancel(id)}catch{}
     if(tokenError)throw Error("Run stopped; session revocation failed");
     return stopped;
    }
@@ -71,7 +72,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
   return serial(async()=>{
    for(const [id,owner] of claims)if(owner===tabId){
     blocked.add(id);claims.delete(id);
-    try{await putLive(id,null)}finally{await store.stop(id)}
+    try{await putLive(id,null)}finally{await store.stop(id);if(scheduler)try{await scheduler.cancel(id)}catch{}}
    }
   });
  }
