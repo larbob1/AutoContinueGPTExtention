@@ -67,6 +67,7 @@
         const safe = {tabId:id,path:checkpoint.path,updated:checkpoint.updated,
           count:Number(checkpoint.count)||0,watchdogAt:checkpoint.watchdogAt,
           serviceHold:!!checkpoint.serviceHold,serviceHoldPath:checkpoint.serviceHoldPath||null};
+        if (old.checkpoint && old.checkpoint.updated > safe.updated) return {tabId:id,run:old};
         const run = {...old,checkpoint:safe};
         await store.set({[k]:run}); return {tabId:id,run};
       }
@@ -106,6 +107,46 @@
     );
     return true;
   });
+  // Independently monitor explicitly armed tabs. Never reload a page or send a prompt here.
+  const monitorName = 'auto-continue-armed-monitor';
+  const repairing = new Set();
+  function allowedUrl(url) {
+    try { return ['https://chatgpt.com','https://chat.openai.com'].includes(new URL(url).origin); }
+    catch (_) { return false; }
+  }
+  async function repairArmedTab(id, epoch) {
+    if (repairing.has(id)) return;
+    repairing.add(id);
+    try {
+      const tab = await api.tabs.get(id);
+      if (!allowedUrl(tab.url) || tab.discarded || tab.status !== 'complete') return;
+      try {
+        const health = await api.tabs.sendMessage(id,{type:'continue-health'},{frameId:0});
+        if (health?.alive) return;
+      } catch (_) {}
+      const current = (await api.storage.session.get(runKey(id)))[runKey(id)];
+      if (!current?.armed || current.epoch !== epoch) return;
+      await api.scripting.executeScript({target:{tabId:id,frameIds:[0]},files:['timings.js','content.js']});
+    } catch (_) { /* Tab unavailable or transient browser failure: next alarm retries. */ }
+    finally { repairing.delete(id); }
+  }
+  async function monitorArmedTabs() {
+    try {
+      const entries = await api.storage.session.get(null);
+      await Promise.allSettled(Object.entries(entries).filter(([k,v]) =>
+        /^armedRun:v1:tab:\d+$/.test(k) && v?.armed && typeof v.epoch === 'string'
+      ).map(([k,v])=>repairArmedTab(Number(k.split(':').pop()),v.epoch)));
+    } catch (_) {}
+  }
+  async function ensureMonitor() {
+    try {
+      if (!(await api.alarms.get(monitorName))) api.alarms.create(monitorName,{periodInMinutes:1});
+    } catch (_) {}
+  }
+  api.alarms.onAlarm.addListener(alarm=>{if (alarm.name===monitorName) void monitorArmedTabs();});
+  api.runtime.onStartup.addListener(()=>{void ensureMonitor();});
+  api.runtime.onInstalled.addListener(()=>{void ensureMonitor();});
+  void ensureMonitor();
   api.tabs.onRemoved.addListener(id => {
     queue = queue.then(() => api.storage.session?.remove([key(id),timingKey(id),runKey(id)])).catch(() => {});
   });
