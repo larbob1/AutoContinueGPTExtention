@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Auto Continue",
-  "version": "8.15.0",
+  "version": "8.15.1",
   "description": "Continue ChatGPT with per-tab prompts and adjustable recovery and workflow timings.",
   "action": {
     "default_title": "ChatGPT Auto Continue",
