@@ -1,0 +1,63 @@
+"use strict";
+function createRuntime({id,store,decide,observe,execute,clock=Date.now,onStatus=()=>{}}){
+ let running=null,stopped=false,stopPending=false,stopWrite=null,stopAt=0,generation=0,epoch=null,blockedEpoch=null,first=true,status="Initializing";
+ const report=s=>{status=s;try{onStatus(s)}catch{}};
+ const current=g=>!stopped&&generation===g;
+ const only=s=>Object.fromEntries(Object.entries(s).filter(([k])=>!["enabled","startingPrompt","repeatingPrompt","replaceDraft"].includes(k)));
+ const canonical=s=>JSON.stringify(Object.keys(s||{}).sort().map(k=>[k,s[k]]));
+ const fields=["guardToken","pageId","readyKey","composerKey","online","supported","authenticated","busy","ready","blank","responseComplete","draft","ownedDraft","exactPrompt","sendReady","newTurn","accepted","definiteSendFailure","sameUnsentDraft","manualInteraction","attachment","contextFull","usageLimited","serviceAvailable"];
+ const guard=o=>JSON.stringify(fields.map(k=>o[k]));
+ async function persistStop(){
+  if(stopWrite)return stopWrite;
+  if(!stopPending)return true;
+  stopWrite=(async()=>{try{await store.stop(id);stopPending=false;report("Off");return true}catch{stopAt=clock()+5000;report("Stopped locally; persistence retry scheduled");return false}})();
+  try{return await stopWrite}finally{stopWrite=null}
+ }
+ function stop(){generation++;stopped=true;blockedEpoch=epoch;stopPending=true;stopAt=0;report("Stopping");return persistStop()}
+ function resumeAfterArm(newEpoch){
+  if(!stopped||stopPending||stopWrite||typeof newEpoch!=="string"||!newEpoch||newEpoch===blockedEpoch)throw Error("Confirmed new lease required");
+  generation++;stopped=false;epoch=newEpoch;first=true;report("Waiting for enabled state");
+ }
+ async function step(){
+  if(stopped){if(stopPending&&clock()>=stopAt)await persistStop();return}
+  const g=generation,record=await store.read(id);
+  if(!current(g))return;
+  if(!record.enabled){epoch=null;first=true;report("Off");return}
+  if(!record.epoch)throw Error("Missing lease");
+  if(epoch!==record.epoch){epoch=record.epoch;first=true}
+  const saved=record.checkpoint?.state||{phase:"idle"};
+  const prior={...saved,...record.settings,enabled:true};
+  if(first){prior.stableKey=null;prior.stableSince=null;prior.stableAt=null;first=false}
+  const before=observe(prior),at=clock();
+  if(!before||typeof before.guardToken!=="string"||!before.guardToken){report("Waiting for browser evidence");return}
+  const d=decide(prior,before,at),next=only(d.state),lease=epoch;
+  if(d.action==="wait"){
+   if(canonical(saved)!==canonical(next))await store.checkpoint(id,lease,record.revision,next);
+   if(current(g))report(d.reason||"Waiting");return;
+  }
+  const committed=await store.checkpoint(id,lease,record.revision,next);
+  if(!current(g))return;
+  const authorized=await store.authorize(id,lease,committed.revision);
+  if(!current(g))return;
+  if(!authorized){report("Lease changed");return}
+  const latest=observe(prior),age=clock()-at;
+  if(!current(g))return;
+  const rollback=()=>store.checkpoint(id,lease,committed.revision,{...only(prior),stableKey:null,stableSince:null,stableAt:null});
+  if(!latest||age<0||age>5000||guard(latest)!==guard(before)||latest.usageLimited===true||latest.manualInteraction||latest.attachment){
+   await rollback();if(current(g))report("Browser changed; rechecking readiness");return;
+  }
+  // Adapter must synchronously verify target and act. Only false proves no effect.
+  if(!current(g))return;
+  const applied=execute(d.action,{before:latest,prior,next,settings:record.settings,epoch:lease});
+  if(applied===false){await rollback();if(current(g))report("Action not applied; rechecking");return}
+  if(applied!==true)throw Error("Uncertain effect");
+  if(current(g))report(d.reason||"Awaiting evidence");
+ }
+ function tick(){
+  if(running)return running;
+  running=step().catch(()=>{if(!stopped)report("Runtime or storage error; retrying from durable state")}).finally(()=>{running=null});
+  return running;
+ }
+ return {tick,stop,resumeAfterArm,getStatus:()=>status};
+}
+if(typeof module!=="undefined")module.exports={createRuntime};
