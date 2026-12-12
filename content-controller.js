@@ -1,6 +1,6 @@
 "use strict";
 function createContentController({store,makeRuntime,makeAdapter,publish,clock=Date.now}){
- let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0;
+ let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0,heartbeatAt=null;
  const id="current-tab";
  function report(s){if(s!==status){status=s;log.push(new Date(clock()).toISOString()+" "+s);if(log.length>100)log.shift()}draw()}
  function state(){return {ready:!!record&&!!library&&!stopPending,enabled:stopPending||(!localStop&&record?.enabled===true),settings:record?.settings||{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},presets:library?.items||[],status,log:[...log]}}
@@ -17,7 +17,7 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
    if(!record||!library){await refresh();if(!record||!library)return}
    if(stopPending){await runtime.tick();const r=await store.read(id);if(!r.enabled){stopPending=false;bind(r);report("Off")}return}
    if(localStop)return;
-   await runtime.tick();
+   await runtime.tick();heartbeatAt=clock();
   })().catch(()=>report("State unavailable; will retry")).finally(()=>{tickPromise=null});
   return tickPromise;
  }
@@ -57,7 +57,14 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   finally{uiBusy=false}
  }
  function invalidate(){adapter=makeAdapter()}
+ function health(requestEpoch){
+  if(disposed||localStop||stopPending||!record?.enabled||epoch!==requestEpoch||!adapter)return null;
+  const prior={...(record.checkpoint?.state||{phase:"idle"}),...record.settings,enabled:true};
+  const o=adapter.observe(prior);
+  return {epoch,heartbeatAt,online:o.online===true,authenticated:o.authenticated===true,supported:o.supported===true,serviceReady:o.ready===true,usageLimited:o.usageLimited===true,manualInteraction:o.manualInteraction===true,attachment:o.attachment!==false,protectedDraft:o.draft===true&&!o.ownedDraft&&!record.settings.replaceDraft};
+ }
+ function wake(requestEpoch){if(disposed||localStop||stopPending||!record?.enabled||epoch!==requestEpoch)return false;void tick();return true}
  function dispose(){disposed=true;generation++;adapter=null}
- return {tick,action,state,invalidate,dispose};
+ return {tick,action,state,invalidate,dispose,health,wake};
 }
 if(typeof module!=="undefined")module.exports={createContentController};

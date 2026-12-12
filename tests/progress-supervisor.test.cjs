@@ -18,7 +18,7 @@ async function tests(createStore,createProgressSupervisor,watch){
  let healthy=true,limit=false,alarm=null;
  const api={storage:{session:area(session)},tabs:{async query(){return [{id:1,url:"https://chatgpt.com/c/test"}]},async sendMessage(id,m){messages.push(m);if(!healthy)throw Error("missing");if(m.type==="health")return {epoch:rec.epoch,heartbeatAt:now,online:true,authenticated:true,supported:true,serviceReady:true,usageLimited:limit};return true}},alarms:{onAlarm:{addListener(){}},create(n,v){alarm=v.periodInMinutes}}};
  const bridge={handle:()=>store.read("tab")};
- const create=()=>createProgressSupervisor({api,bridge,watch,clock:()=>now,report:s=>logs.push(s)});
+ const create=()=>createProgressSupervisor({api,bridge,watch,clock:()=>now,report:s=>logs.push(s),deadline:task=>task()});
  let sup=create();check("independent one-minute alarm",alarm===1);
  now=903000;await sup.tick();check("health check from durable progress",messages.some(x=>x.request==="health-check"));
  now=1203000;await sup.tick();check("recovery review requested",messages.some(x=>x.request==="review-recovery"));

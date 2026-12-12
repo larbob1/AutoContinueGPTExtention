@@ -1,22 +1,25 @@
 "use strict";
-function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}}){
+function withDeadline(task,ms=2500,timers={set:setTimeout,clear:clearTimeout}){
+ let timer;
+ return Promise.race([Promise.resolve().then(task),new Promise((_,reject)=>{timer=timers.set(()=>reject(Error("Watchdog request timed out")),ms)})]).finally(()=>timers.clear(timer));
+}
+function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{},deadline=withDeadline}){
  const alarm="autocontinue-progress-v1",prefix="autocontinue:watch:v1:";
  let running=null;
- async function scan(){
-  const tabs=await api.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]});
-  for(const tab of tabs){
-   if(!Number.isInteger(tab.id)||typeof tab.url!=="string")continue;
+ async function inspect(tab){
+   if(!Number.isInteger(tab.id)||typeof tab.url!=="string")return;
    try{
     const record=await bridge.handle({type:"read"},{tab,frameId:0,url:tab.url});
-    if(!record?.enabled){await api.storage.session.remove(prefix+tab.id);continue}
+    if(!record?.enabled){await api.storage.session.remove(prefix+tab.id);return}
     const progress=record.progress;
-    if(!progress||progress.epoch!==record.epoch||!Number.isFinite(progress.lastProgressAt))continue;
+    if(!progress||progress.epoch!==record.epoch||!Number.isFinite(progress.lastProgressAt))return;
     const key=prefix+tab.id,prior=(await api.storage.session.get(key))[key],now=clock();
     // Monitoring is independent of the content loop. The controller provides
     // a fresh, restricted health observation only when it can respond.
     let health=null;
-    try{health=await api.tabs.sendMessage(tab.id,{channel:"autocontinue:watch:v1",type:"health",epoch:record.epoch},{frameId:0})}catch{}
+    try{health=await deadline(()=>api.tabs.sendMessage(tab.id,{channel:"autocontinue:watch:v1",type:"health",epoch:record.epoch},{frameId:0}))}catch{}
     const valid=health?.epoch===record.epoch;
+    if(!valid)report("Controller health unavailable",tab.id);
     const obs={enabled:true,epoch:record.epoch,heartbeatAt:valid?health.heartbeatAt:null,
       online:valid&&health.online===true,authenticated:valid&&health.authenticated===true,supported:valid&&health.supported===true,
       serviceReady:valid&&health.serviceReady===true,usageLimited:valid&&health.usageLimited===true,
@@ -31,10 +34,14 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
     if(result.newIncident)report("Critical: 30 minutes without verified response",tab.id);
     // Advisory wake only. Never navigate, send, or override a stop from here.
     if(result.request&&valid){
-     try{await api.tabs.sendMessage(tab.id,{channel:"autocontinue:watch:v1",type:"wake",epoch:record.epoch,request:result.request.kind},{frameId:0})}catch{report("Controller wake not confirmed",tab.id)}
+     try{const ack=await deadline(()=>api.tabs.sendMessage(tab.id,{channel:"autocontinue:watch:v1",type:"wake",epoch:record.epoch,request:result.request.kind},{frameId:0}));if(ack!==true)throw Error("Wake declined")}catch{report("Controller wake not confirmed",tab.id)}
     }
    }catch{report("Watchdog scan failed for tab",tab.id)}
-  }
+ }
+ async function scan(){
+  const tabs=await api.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]});
+  // Bounded batches keep a slow receiver from blocking all other tabs.
+  for(let i=0;i<tabs.length;i+=8)await Promise.allSettled(tabs.slice(i,i+8).map(inspect));
  }
  function tick(){if(running)return running;running=scan().catch(()=>report("Watchdog scan unavailable")).finally(()=>{running=null});return running}
  function onAlarm(a){if(a.name===alarm)void tick()}
@@ -42,4 +49,4 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
  api.alarms.create(alarm,{periodInMinutes:1});
  return {tick};
 }
-if(typeof module!=="undefined")module.exports={createProgressSupervisor};
+if(typeof module!=="undefined")module.exports={createProgressSupervisor,withDeadline};

@@ -23,5 +23,12 @@
  async function loop(){if(suspended)return;try{mount();await controller.tick()}finally{if(!suspended)timer=setTimeout(loop,1000)}}
  window.addEventListener("pagehide",()=>{suspended=true;clearTimeout(timer);controller.invalidate()});
  window.addEventListener("pageshow",e=>{if(e.persisted&&suspended){suspended=false;void loop()}});
+ browser.runtime.onMessage.addListener((m)=>{
+  if(m?.channel!=="autocontinue:watch:v1")return undefined;
+  if(suspended)return Promise.resolve(false);
+  if(m.type==="health")return Promise.resolve(controller.health(m.epoch));
+  if(m.type==="wake"){mount();return Promise.resolve(controller.wake(m.epoch))}
+  return undefined;
+ });
  void loop();
 })();
