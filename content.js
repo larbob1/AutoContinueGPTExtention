@@ -12,7 +12,7 @@
   }
   const markerKey = 'auto-continue-v83-run';
   const stopKey = 'auto-continue-explicit-stop-v1';
-  let runEpoch = null, runCommand = false, stopPending = false, stopWriting = false;
+  let runEpoch = null, runCommand = false, stopPending = false, stopWriting = false, stopRevision = 0;
   function stoppedHere() {
     try { return sessionStorage.getItem(stopKey) === String(tabId); } catch (_) { return false; }
   }
@@ -625,7 +625,7 @@
     finally { stopWriting = false; syncControls(); }
   }
   function stop(s = 'Off') {
-    startupStopped = true; enabled = false; runEpoch = null; stopPending = true;
+    stopRevision++; startupStopped = true; enabled = false; runEpoch = null; stopPending = true;
     setStoppedHere(true); try { clearMarker(); } catch (_) {}
     show(s); void persistStop();
   }
@@ -637,11 +637,12 @@
     // On the new-chat home, use the same verified starter pipeline as rollover.
     // Existing conversations resume instead of receiving a duplicate onboarding prompt.
     if (current === '/' && !startingPrompt.trim()) return show('Save a starting prompt or select a saved preset before enabling a new chat');
+    const requestedAt = stopRevision;
     runCommand = true; syncControls();
     try {
       const result = await sendSettings({type:'tab-run-arm',tabId});
       if (result.tabId !== tabId || !result.run?.armed) throw new Error('Could not acquire run lease.');
-      if (startupStopped && stopPending) { await persistStop(); return; }
+      if (stopRevision !== requestedAt) { stopPending = true; await persistStop(); return; }
       runEpoch = result.run.epoch; setStoppedHere(false); startupStopped = false;
       const e = editor();
       if (canonicalPath(location.pathname) !== current) {
@@ -661,7 +662,8 @@
         saveMarker({stage:'watch',path,count,rolledAt,watchdogProgress:signature(last)}); show('Looking for a finished response');
       }
     } catch (err) {
-      if (runEpoch) { enabled = true; pauseRecovery('Could not enable: ' + err.message); }
+      if (stopRevision !== requestedAt) { stopPending = true; await persistStop(); }
+      else if (runEpoch) { enabled = true; pauseRecovery('Could not enable: ' + err.message); }
       else show('Could not enable; retrying settings connection');
     } finally { runCommand = false; syncControls(); }
   }
