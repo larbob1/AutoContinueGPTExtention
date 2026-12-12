@@ -46,9 +46,10 @@ TESTING
 Run node tests/timing.test.cjs, node tests/engine.test.cjs,
 node tests/panel.test.cjs, and node tests/lifecycle.test.cjs.
 Build with python3 scripts/package.py.
-The release workflow additionally loads the packaged Chromium extension
-against a controlled, offline ChatGPT-like page using Playwright.
-This verifies real browser integration, not compatibility with every
-live ChatGPT UI change. Live Firefox and live ChatGPT testing are still
-required. No infinite-operation guarantee is possible if the browser
+The release workflow additionally loads the actual packaged Chromium
+extension with Playwright and the packaged Firefox add-on with Selenium.
+Both use a controlled offline ChatGPT-like page and must pass before
+publication. These tests verify browser integration, not compatibility
+with every live ChatGPT UI change. Live ChatGPT testing in Firefox
+remains required. No infinite-operation guarantee is possible if the browser
 or service is unavailable.
