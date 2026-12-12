@@ -1,0 +1,85 @@
+"use strict";
+const AutoContinuePanel=(()=>{
+const MARKUP="<style>\n:host{all:initial;color-scheme:dark;font:14px/1.45 system-ui,sans-serif;position:fixed;z-index:2147483647;top:76px;right:14px;display:block;width:min(460px,calc(100vw - 28px))}\n*,*::before,*::after{box-sizing:border-box}\n.panel{background:#222;color:#f5f5f5;border:1px solid #424242;border-radius:14px;box-shadow:0 8px 30px #0005;max-height:calc(100vh - 92px);max-height:calc(100dvh - 92px);display:flex;flex-direction:column;overflow:hidden}\nheader{padding:16px 18px 12px;border-bottom:1px solid #383838}\n.heading,.row,.actions{display:flex;align-items:center;gap:10px}.heading{justify-content:space-between}\nh1{font-size:18px;font-weight:650;margin:0;letter-spacing:-.3px}h2{font-size:14px;margin:0 0 10px;font-weight:650}\nsmall,.muted{color:#b5b5b5;font-size:12px}.status{display:flex;gap:8px;align-items:baseline;margin:8px 0;overflow-wrap:anywhere}\n.dot{width:8px;height:8px;flex:none;align-self:center;border-radius:50%;background:#9b9b9b}.running .dot{background:#65d6a0}\nbutton,input,select,textarea{font:inherit}button{min-height:38px;border:1px solid #555;background:#303030;color:#f5f5f5;border-radius:8px;padding:8px 13px;font-weight:600;cursor:pointer}\nbutton:hover:not(:disabled){background:#414141}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid #9cddbd;outline-offset:2px}\nbutton:disabled{opacity:.43;cursor:not-allowed}button.primary{background:#f2f2f2;color:#171717;border-color:#f2f2f2}button.primary:hover:not(:disabled){background:#dcdcdc}\nbutton.stop:not(:disabled){color:#ffd5d5;border-color:#b85a5a;background:#512a2a}button.stop:hover:not(:disabled){background:#713434}\nbutton.quiet{background:transparent;border-color:transparent;color:#c7c7c7}button.quiet:hover:not(:disabled){background:#383838}\nbutton.danger{color:#f0aaaa}button.icon{padding:6px 10px;min-width:38px}\n.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}\n.body{overflow-y:auto;overscroll-behavior:contain;padding:0 18px 16px;min-height:0}\nsection{padding:15px 0;border-bottom:1px solid #383838}section:last-child{border:0}\nlabel{display:block;font-size:13px;font-weight:550;margin:10px 0 4px}\ninput,select,textarea{display:block;width:100%;border:1px solid #525252;background:#181818;color:#f5f5f5;padding:9px 10px;border-radius:8px;margin:4px 0;min-height:38px}\ntextarea{resize:vertical;min-height:144px;line-height:1.45}#repeat{min-height:76px}#log{min-height:120px;font:12px/1.5 ui-monospace,monospace}\n.actions{flex-wrap:wrap;margin-top:10px}.actions button{flex:1 1 auto}.actions .quiet{flex:0 0 auto}\nsummary{font-weight:650;cursor:pointer;padding:4px 0}details[open] summary{margin-bottom:8px}\np{margin:6px 0;overflow-wrap:anywhere}.check{display:flex;align-items:flex-start;gap:8px;font-weight:400}.check input{width:16px;min-height:16px;height:16px;margin:2px 0 0;flex:none;accent-color:#80caa3}\n.policy{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0}.policy div{background:#292929;border-radius:8px;padding:9px}.policy strong{display:block;font-size:16px}\n#feedback{min-height:18px} [hidden]{display:none!important}\n</style>\n<div class=\"panel\">\n<header><div class=\"heading\"><h1>AutoContinue</h1><button type=\"button\" class=\"quiet icon\" id=\"collapse\" aria-label=\"Collapse settings\" aria-controls=\"body\" aria-expanded=\"true\">−</button></div>\n<div class=\"status\" role=\"status\" aria-live=\"polite\"><span class=\"dot\" aria-hidden=\"true\"></span><strong id=\"status\">Off</strong><small id=\"count\"></small></div>\n<div class=\"controls\"><button type=\"button\" id=\"enable\" class=\"primary\" disabled>Enable</button><button type=\"button\" id=\"stop\" class=\"stop\" disabled>Stop</button></div></header>\n<div class=\"body\" id=\"body\">\n<section><h2>Starting prompt</h2><label for=\"presets\">Saved prompts</label><select id=\"presets\"><option value=\"\">Custom prompt</option></select>\n<label for=\"name\">Prompt name</label><input id=\"name\" type=\"text\" maxlength=\"100\" placeholder=\"Name your prompt\">\n<label for=\"starter\">Starting prompt text</label><textarea id=\"starter\" placeholder=\"Instructions for a new chat\"></textarea>\n<div class=\"actions\"><button type=\"button\" id=\"save-preset\" class=\"primary\">Save prompt</button><button type=\"button\" id=\"delete-preset\" class=\"quiet danger\" disabled>Delete</button></div>\n<p class=\"muted\">Saved prompts are reusable across chats.</p></section>\n<section><h2>Repeating prompt</h2><label for=\"repeat\">Text to send after a finished response</label><textarea id=\"repeat\" placeholder=\"great let's continue\"></textarea>\n<label class=\"check\"><input type=\"checkbox\" id=\"replace\"><span>Replace existing unsent text automatically<br><small>Attachments are always protected.</small></span></label>\n<div class=\"actions\"><button type=\"button\" id=\"save-settings\" class=\"primary\">Save chat settings</button></div><p class=\"muted\" id=\"feedback\" role=\"status\"></p></section>\n<section><details><summary>Recovery</summary><div class=\"policy\"><div><small>Response deadline</small><strong>20 min</strong></div><div><small>Failed new chat retry</small><strong>20 min</strong></div></div><p class=\"muted\">Wait for account usage limits to clear. Retry only confirmed failed sends.</p></details></section>\n<section><details><summary>Diagnostics</summary><label for=\"log\">Recent activity</label><textarea id=\"log\" readonly></textarea><div class=\"actions\"><button type=\"button\" id=\"copy-log\">Copy log</button></div></details></section>\n</div></div>";
+function validateSettings(s) {
+  if (typeof s.startingPrompt!=="string" || !s.startingPrompt.trim()) throw Error("Enter a starting prompt.");
+  if (typeof s.repeatingPrompt!=="string" || !s.repeatingPrompt.trim()) throw Error("Enter a repeating prompt.");
+  return {startingPrompt:s.startingPrompt,repeatingPrompt:s.repeatingPrompt,replaceDraft:!!s.replaceDraft};
+}
+function validatePreset(s) {
+  const name=String(s.name||"").trim();
+  if (!name || name.length>100) throw Error("Enter a prompt name (1–100 characters).");
+  if (typeof s.prompt!=="string" || !s.prompt.trim()) throw Error("Enter a starting prompt.");
+  return {id:s.id||null,name,prompt:s.prompt};
+}
+function controls({ready=false,enabled=false,pending=false,dirty=false,selected=false,validPreset=false,validSettings=false}) {
+  return {enable:ready&&!enabled&&!pending&&!dirty&&validSettings,stop:enabled,
+    edit:ready&&!enabled&&!pending,savePreset:ready&&!enabled&&!pending&&validPreset,
+    deletePreset:ready&&!enabled&&!pending&&selected,saveSettings:ready&&!enabled&&!pending&&dirty&&validSettings};
+}
+function mountPanel({onAction,initial={}}) {
+  if(typeof onAction!=="function") throw TypeError("Panel requires an action handler");
+  const host=document.createElement("div");
+  host.id="autocontinue-firefox-panel";
+  const root=host.attachShadow({mode:"open"});root.innerHTML=MARKUP;
+  const $=id=>root.getElementById(id);
+  let data={ready:false,enabled:false,presets:[],settings:{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},...initial};
+  let pending=false, selected="", disposed=false;
+  const value=()=>({startingPrompt:$("starter").value,repeatingPrompt:$("repeat").value,replaceDraft:$("replace").checked});
+  const preset=()=>({id:selected||null,name:$("name").value,prompt:$("starter").value});
+  const valid=(fn,v)=>{try{fn(v);return true}catch{return false}};
+  const dirty=()=>["startingPrompt","repeatingPrompt","replaceDraft"].some(k=>value()[k]!==data.settings[k]);
+  function sync(){
+    const c=controls({...data,pending,dirty:dirty(),selected:!!selected,validPreset:valid(validatePreset,preset()),validSettings:valid(validateSettings,value())});
+    for(const id of ["presets","name","starter","repeat","replace"]) $(id).disabled=!c.edit;
+    for(const [id,flag] of [["enable","enable"],["stop","stop"],["save-preset","savePreset"],["delete-preset","deletePreset"],["save-settings","saveSettings"]]) $(id).disabled=!c[flag];
+    $("status").textContent=data.status||(data.enabled?"Enabled":"Off");
+    $("count").textContent=Number.isInteger(data.count)?data.count+" sent":"";
+    root.querySelector(".panel").classList.toggle("running",data.enabled);
+    if(Array.isArray(data.log)) $("log").value=data.log.join("\n");
+  }
+  function showPresets(){
+    const picker=$("presets");picker.replaceChildren();
+    for(const p of [{id:"",name:"Custom prompt"},...data.presets]){
+      const option=document.createElement("option");option.value=p.id;option.textContent=p.name;picker.append(option);
+    }
+    if(!data.presets.some(p=>p.id===selected)) selected="";
+    picker.value=selected;
+  }
+  function loadSettings(){const s=data.settings;$("starter").value=s.startingPrompt;$("repeat").value=s.repeatingPrompt;$("replace").checked=s.replaceDraft;}
+  function setState(patch){
+    if(disposed)return;
+    const wasDirty=dirty();
+    data={...data,...patch};
+    if(patch.presets)showPresets();
+    if(patch.settings&&!wasDirty)loadSettings();
+    sync();
+  }
+  async function action(type,payload,apply){
+    if(disposed || (pending&&type!=="stop"))return;
+    pending=true;sync();
+    try{
+      const result=await onAction(type,payload);
+      if(!result||result.ok!==true)throw Error(result?.error||"Action was not confirmed.");
+      if(disposed)return;
+      if(apply)apply(result);
+      if(result.state)setState(result.state);
+      $("feedback").textContent=result.message||"Saved.";
+    }catch(error){if(!disposed)$("feedback").textContent=String(error.message||error)}
+    finally{pending=false;if(!disposed)sync()}
+  }
+  $("presets").addEventListener("change",()=>{selected=$("presets").value;const p=data.presets.find(x=>x.id===selected);if(p){$("name").value=p.name;$("starter").value=p.prompt}else{$("name").value=""}sync()});
+  for(const id of ["name","starter","repeat","replace"]) $(id).addEventListener("input",sync);
+  $("save-preset").addEventListener("click",()=>{if($("save-preset").disabled)return;const p=validatePreset(preset());void action("save-preset",p,result=>{if(result.preset?.id){selected=result.preset.id; if(result.state?.presets){data.presets=result.state.presets;showPresets()}}})});
+  $("delete-preset").addEventListener("click",()=>{if(!$("delete-preset").disabled&&window.confirm("Delete this saved prompt?"))void action("delete-preset",{id:selected},()=>{selected="";$("name").value=""})});
+  $("save-settings").addEventListener("click",()=>{if($("save-settings").disabled)return;const s=validateSettings(value());void action("save-settings",s,result=>{if(result.state?.settings)data.settings=result.state.settings;else data.settings=s;loadSettings()})});
+  $("enable").addEventListener("click",()=>{if(!$("enable").disabled)void action("enable",{})});
+  $("stop").addEventListener("click",()=>{if(!$("stop").disabled)void action("stop",{})});
+  $("copy-log").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("log").value);$("feedback").textContent="Log copied."}catch{$("log").focus();$("log").select()}});
+  $("collapse").addEventListener("click",()=>{const collapsed=!$("body").hidden;$("body").hidden=collapsed;$("collapse").textContent=collapsed?"+":"−";$("collapse").setAttribute("aria-expanded",String(!collapsed));$("collapse").setAttribute("aria-label",collapsed?"Expand settings":"Collapse settings")});
+  loadSettings();showPresets();sync();
+  return {host,setState,destroy(){disposed=true;host.remove()}};
+}
+return {mountPanel,validateSettings,validatePreset,controls,MARKUP};
+})();
+if(typeof module!=="undefined")module.exports=AutoContinuePanel;
