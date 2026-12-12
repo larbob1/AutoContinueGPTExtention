@@ -626,7 +626,7 @@
         return show('Paused: waiting for service availability');
       // Resume the same state only after the notice clears; never trigger an immediate rollover.
       saveMarker({serviceHold:false,serviceHoldPath:null,watchdogAt:now + ms(handoff.stage === 'retry' ? 'recoveryRetry' : 'watchdog')});
-      show('Service notice cleared; monitoring current conversation');
+      return show('Service notice cleared; monitoring current conversation');
     }
     if (phase === 'retry') {
       if (checkedNotice) retryPaused(now,e,working,a);
@@ -812,8 +812,9 @@
     }
   },true);
   function poll() {
-    try { tick(); } catch(e) { pauseRecovery('Error: ' + e.message); }
-    setTimeout(poll,ms('poll'));
+    try { tick(); }
+    catch(e) { try { pauseRecovery('Error: ' + e.message); } catch (_) {} }
+    finally { setTimeout(poll,ms('poll')); }
   }
   setTimeout(poll,ms('poll'));
   api?.runtime?.onMessage.addListener((m,_sender,reply) => {
