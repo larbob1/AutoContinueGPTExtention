@@ -75,7 +75,7 @@
             throw new Error('Invalid controller state.');
           const fields=['stage','path','count','deadline','quiet','progress','busy','fullAt','nextAt',
             'serviceHold','servicePath','attempt','owned','expected','user','assistant','assistantHash',
-            'seenBusy','cleared','starter','recoverPage','preparedAt','sentAt','accepted'];
+            'seenBusy','cleared','starter','recoverPage','preparedAt','sentAt','accepted','resumeAt'];
           safe.state=Object.fromEntries(fields.filter(k=>Object.hasOwn(state,k)).map(k=>[k,state[k]]));
         }
         if (old.checkpoint && old.checkpoint.updated > safe.updated) return {tabId:id,run:old};
