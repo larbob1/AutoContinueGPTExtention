@@ -62,13 +62,15 @@
       if (s.path!==r.servicePath || !s.editor || s.busy || s.error || s.limit)
         return result('Waiting: service availability');
       r.serviceHold=false;r.servicePath=null;
-      r.deadline=now+ms(t,'watchdog');r.nextAt=now+ms(t,'recoveryRetry');r.quiet=now;
+      r.deadline=now+ms(t,'watchdog');r.resumeAt=now+ms(t,'recoveryRetry');r.quiet=now;
       return result('Service available; waiting before resuming');
     }
     if (s.manual) {
-      r=fresh(s,t,now,r.count);
+      const resumeAt=r.resumeAt;
+      r=fresh(s,t,now,r.count);r.resumeAt=resumeAt||0;
       return result('Manual interaction; waiting for a finished response');
     }
+    if (now<(r.resumeAt||0)) return result('Waiting before resuming after service limit');
     if (r.stage==='recover') {
       if (s.home && s.page!==r.recoverPage && s.editor && !s.draftHash && !s.attachment && !s.busy && !s.user?.key && !s.assistant?.key && !s.error && !s.limit) {
         r=fresh(s,t,now,r.count);
@@ -109,7 +111,7 @@
         r.accepted=true;r.count++;r.deadline=now+ms(t,'watchdog');
       }
       const complete=r.accepted && !s.busy && !s.error && r.cleared &&
-        s.assistant?.key && s.afterUser && (assistantChanged || (r.seenBusy && matchingUser)) &&
+        s.assistant?.key && s.assistant?.hash && s.afterUser && (assistantChanged || (r.seenBusy && matchingUser)) &&
         now-r.quiet>=ms(t,'responseSettle') && (!r.starter || !s.home || s.temporary);
       if (complete) {
         r=fresh(s,t,now,r.count);
@@ -158,7 +160,7 @@
     if (!s.supported || !s.editor || s.busy || blocked || s.error)
       return result(s.busy?'Generating response':blocked?'Waiting: existing draft preserved':'Waiting for composer / response');
     const start=s.home && !s.user?.key && !s.assistant?.key;
-    if (!start && (!s.assistant?.key || !s.afterUser)) return result('Waiting for assistant response');
+    if (!start && (!s.assistant?.key || !s.assistant?.hash || !s.afterUser)) return result('Waiting for assistant response');
     if (start && !norm(starter)) return result('Waiting: save a starting prompt');
     if (now-r.quiet<ms(t,start?'newChatSettle':'responseSettle')) return result('Response / new chat settling');
     const h=hash(start?starter:FOLLOWUP);
