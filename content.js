@@ -339,10 +339,12 @@
 
     const retryNavigation = pending.stage === 'opening' && pending.recoveryFrom === current && current !== '/';
     // Never enable a duplicated tab or unrecognized saved state.
-    if (pending.tabId !== tabId || !['opening','prepared','submitted','accepted','watch','retry'].includes(pending.stage)) {
+    if (pending.tabId !== tabId) {
       clearMarker(); show('Off: saved run ownership could not be verified'); return;
     }
     handoff = pending; enabled = true; count = Number(pending.count) || 0; path = pending.serviceHold ? pending.path : current;
+    if (!['opening','prepared','submitted','accepted','watch','retry'].includes(pending.stage))
+      return pauseRecovery('Unrecognized same-tab saved state; rebuilding safely',true);
     if (pending.stage === 'retry') {
       phase = 'retry';
       if (!Number.isFinite(pending.watchdogAt)) saveMarker({watchdogAt:Date.now() + ms('recoveryRetry')});
