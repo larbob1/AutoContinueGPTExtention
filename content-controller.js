@@ -1,0 +1,63 @@
+"use strict";
+function createContentController({store,makeRuntime,makeAdapter,publish,clock=Date.now}){
+ let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0;
+ const id="current-tab";
+ function report(s){if(s!==status){status=s;log.push(new Date(clock()).toISOString()+" "+s);if(log.length>100)log.shift()}draw()}
+ function state(){return {ready:!!record&&!!library&&!stopPending,enabled:stopPending||(!localStop&&record?.enabled===true),settings:record?.settings||{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},presets:library?.items||[],status,log:[...log]}}
+ function draw(){if(!disposed)publish(state())}
+ function bind(r){record=r;const e=r.enabled?r.epoch:null;if(e!==epoch||!adapter){epoch=e;adapter=makeAdapter()}draw();return r}
+ const proxy={...store,async read(){const g=generation,r=await store.read(id);if(g!==generation)throw Error("Run changed");return bind(r)}};
+ const runtime=makeRuntime({id,store:proxy,observe:s=>adapter.observe(s),execute:(a,c)=>!disposed&&!localStop&&record?.enabled===true&&c.epoch===epoch?adapter.execute(a,c):false,prepareIntent:(a,c)=>adapter.prepareIntent(a,c),onStatus:report});
+ async function refresh(){const g=generation;const [r,l]=await Promise.all([store.read(id),store.listPresets()]);if(g!==generation||disposed)return;library=l;bind(r)}
+ function tick(){
+  if(disposed)return Promise.resolve();
+  if(tickPromise)return tickPromise;
+  if(uiBusy&&!stopPending)return Promise.resolve();
+  tickPromise=(async()=>{
+   if(!record||!library){await refresh();if(!record||!library)return}
+   if(stopPending){await runtime.tick();const r=await store.read(id);if(!r.enabled){stopPending=false;bind(r);report("Off")}return}
+   if(localStop)return;
+   await runtime.tick();
+  })().catch(()=>report("State unavailable; will retry")).finally(()=>{tickPromise=null});
+  return tickPromise;
+ }
+ async function action(type,payload={}){
+  if(disposed)return {ok:false,error:"Controller unavailable"};
+  if(type==="stop"){
+   generation++;localStop=true;stopPending=true;draw();
+   const ok=await runtime.stop();
+   if(!ok){report("Stopped locally; saving stop will retry");return {ok:false,error:"Stopped locally; persistence pending"}}
+   try{const r=await store.read(id);if(r.enabled)throw Error("Stop not confirmed");stopPending=false;bind(r);report("Off");return {ok:true,state:state(),message:"Stopped."}}
+   catch{return {ok:false,error:"Stopped locally; awaiting confirmation"}}
+  }
+  if(uiBusy||stopPending)return {ok:false,error:"State operation in progress"};
+  uiBusy=true;const g=generation;
+  try{
+   if(tickPromise)await tickPromise;
+   if(g!==generation||disposed)throw Error("Action cancelled");
+   await refresh();
+   if(g!==generation||disposed||!record||!library)throw Error("State unavailable");
+   let preset;
+   if(type==="enable"){
+    if(record.enabled)throw Error("Already active");
+    const r=await store.arm(id,record.revision);
+    if(g!==generation||disposed){await store.stop(id);throw Error("Enable cancelled")}
+    bind(r);
+    if(localStop){runtime.resumeAfterArm(r.epoch);localStop=false}
+    report("Enabled; checking readiness");
+   }else{
+    if(record.enabled)throw Error("Stop before editing");
+    if(type==="save-settings")bind(await store.saveSettings(id,record.revision,payload));
+    else if(type==="save-preset"){library=await store.savePreset(library.revision,payload);preset=library.preset}
+    else if(type==="delete-preset")library=await store.deletePreset(library.revision,payload.id);
+    else throw Error("Unsupported action");
+   }
+   draw();return {ok:true,state:state(),preset,message:type==="enable"?"Enabled.":"Saved."};
+  }catch{report("Action not confirmed; rechecking state");return {ok:false,error:"Action not confirmed. Check state before retrying."}}
+  finally{uiBusy=false}
+ }
+ function invalidate(){adapter=makeAdapter()}
+ function dispose(){disposed=true;generation++;adapter=null}
+ return {tick,action,state,invalidate,dispose};
+}
+if(typeof module!=="undefined")module.exports={createContentController};

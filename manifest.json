@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "AutoContinue Firefox (development)",
+  "version": "0.1.0",
+  "description": "Reliability-first prompt continuation for desktop Firefox.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "auto-continue-rewrite@local.example",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": [
+    "storage",
+    "sessions",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*"
+  ],
+  "background": {
+    "scripts": [
+      "store.js",
+      "firefox-bridge.js",
+      "state-transport.js",
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": [
+        "core.js",
+        "runtime.js",
+        "page-observer.js",
+        "page-actions.js",
+        "state-transport.js",
+        "panel.js",
+        "content-controller.js",
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}
