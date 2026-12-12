@@ -15,10 +15,11 @@ async function runTests(createStore){
  const c=await s.arm("tab-a",b.revision);check("arm creates lease",c.enabled&&!!c.epoch);
  await reject("no editing while enabled",()=>s.saveSettings("tab-a",c.revision,cfg));
  await reject("double arm rejected",()=>s.arm("tab-a",c.revision));
- const cp={phase:"verify",deadline:1200000,expectedKind:"start",operationPage:"page",attempts:1,startingPrompt:"secret",repeatingPrompt:"secret"};
+ const cp={phase:"verify",deadline:1200000,expectedKind:"start",operationPage:"page",attempts:1,recoveryAttempts:3,startingPrompt:"secret",repeatingPrompt:"secret"};
  const d=await s.checkpoint("tab-a",c.epoch,c.revision,cp);
  check("checkpoint stores allowlisted fields only",!Object.hasOwn(d.checkpoint.state,"startingPrompt")&&d.checkpoint.state.phase==="verify");
  check("checkpoint timestamp saved",d.checkpoint.updated===1234);
+ check("recovery backoff survives checkpoint",d.checkpoint.state.recoveryAttempts===3);
  check("current lease authorized",await s.authorize("tab-a",c.epoch,d.revision));
  check("stale revision unauthorized",!(await s.authorize("tab-a",c.epoch,c.revision)));
  await reject("stale checkpoint rejected",()=>s.checkpoint("tab-a",c.epoch,c.revision,cp));

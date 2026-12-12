@@ -5,7 +5,7 @@ function createRuntime({id,store,decide,observe,execute,clock=Date.now,onStatus=
  const current=g=>!stopped&&generation===g;
  const only=s=>Object.fromEntries(Object.entries(s).filter(([k])=>!["enabled","startingPrompt","repeatingPrompt","replaceDraft"].includes(k)));
  const canonical=s=>JSON.stringify(Object.keys(s||{}).sort().map(k=>[k,s[k]]));
- const fields=["guardToken","pageId","readyKey","composerKey","online","supported","authenticated","busy","ready","blank","responseComplete","draft","ownedDraft","exactPrompt","sendReady","newTurn","accepted","definiteSendFailure","sameUnsentDraft","manualInteraction","attachment","contextFull","usageLimited","serviceAvailable"];
+ const fields=["guardToken","pageId","readyKey","composerKey","online","supported","authenticated","busy","ready","blank","responseComplete","draft","ownedDraft","exactPrompt","sendReady","newTurn","accepted","definiteSendFailure","sameUnsentDraft","manualInteraction","attachment","contextFull","usageLimited","serviceAvailable","recoveryFailed"];
  const guard=o=>JSON.stringify(fields.map(k=>o[k]));
  async function persistStop(){
   if(stopWrite)return stopWrite;

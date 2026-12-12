@@ -27,7 +27,7 @@ function createStore({storage,makeId,clock=Date.now}){
   const expect=(old,rev)=>{if(old.revision!==rev)throw Error("Stale state; refresh before retry")};
   const lease=(old,epoch)=>old.enabled&&typeof epoch==="string"&&old.epoch===epoch;
   const textFields=["phase","stableKey","expectedKind","operationPage","recoveryPage"];
-  const numberFields=["stableSince","stableAt","attempts","deadline","retryAt","cooldownUntil"];
+  const numberFields=["stableSince","stableAt","attempts","deadline","retryAt","cooldownUntil","recoveryAttempts"];
   function checkpoint(raw){
     if(!raw||!["idle","prepare","verify","response","recover"].includes(raw.phase))throw Error("Invalid checkpoint phase");
     const clean={};

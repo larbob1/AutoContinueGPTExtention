@@ -1,5 +1,5 @@
 "use strict";
-const TIMING=Object.freeze({"readyMs":2000,"composerMs":1000,"maxObservationGapMs":5000,"insertRetryMs":5000,"sendRetryMs":5000,"prepareTimeoutMs":60000,"operationTimeoutMs":1200000,"recoveryRetryMs":1200000,"serviceCooldownMs":60000});
+const TIMING=Object.freeze({"readyMs":2000,"composerMs":1000,"maxObservationGapMs":5000,"insertRetryMs":5000,"sendRetryMs":5000,"prepareTimeoutMs":60000,"operationTimeoutMs":1200000,"recoveryRetryMs":1200000,"recoveryBackoffMs":[15000,30000,60000,120000],"serviceCooldownMs":60000});
 function decide(state, obs, now) {
   const t=TIMING, clear={stableKey:null,stableSince:null,stableAt:null};
   const wait=(reason,patch={})=>({action:"wait",reason,state:{...state,...patch}});
@@ -16,7 +16,10 @@ function decide(state, obs, now) {
   }
   function recover(reason){
     if(!configured||!obs.pageId)return reset("configure prompts and confirm page before recovery");
-    return act("new-chat",reason,{phase:"recover",recoveryPage:obs.pageId,retryAt:now+t.recoveryRetryMs,deadline:0,expectedKind:null});
+    const previous=Number.isSafeInteger(state.recoveryAttempts)&&state.recoveryAttempts>=0?state.recoveryAttempts:0;
+    const attempts=Math.min(previous+1,t.recoveryBackoffMs.length);
+    const delay=t.recoveryBackoffMs[attempts-1];
+    return act("new-chat",reason,{phase:"recover",recoveryPage:obs.pageId,recoveryAttempts:attempts,retryAt:now+delay,deadline:now+t.recoveryRetryMs,expectedKind:null});
   }
   if(!state.enabled)return reset("disabled");
   if(obs.usageLimited===true)return reset("usage limit",{serviceHold:true});
@@ -32,7 +35,11 @@ function decide(state, obs, now) {
     if(obs.blank===true&&obs.ready===true&&obs.pageId!==state.recoveryPage&&obs.busy===false&&!obs.draft)
       return reset("new chat confirmed",idle);
     if(now<(state.retryAt||0))return reset("waiting for recovery");
-    return recover("new chat retry");
+    // A missing confirmation is not proof that navigation failed. Retry only
+    // with positive evidence that the prior attempt ended without navigating.
+    if(obs.recoveryFailed!==true||obs.pageId!==state.recoveryPage||obs.busy!==false)
+      return reset(now>=state.deadline?"Navigation uncertain; supervisor review required":"Waiting for navigation confirmation");
+    return stable("recovery-failed:"+obs.pageId,t.readyMs,"Confirming navigation failure",()=>recover("Confirmed new-chat failure; retry"));
   }
   if(obs.contextFull===true&&obs.busy===false)
     return stable("full:"+obs.pageId,t.readyMs,"confirming conversation limit",()=>recover("conversation full"));
@@ -48,7 +55,7 @@ function decide(state, obs, now) {
     return reset("submission verification");
   }
   if(state.phase==="response"){
-    if(obs.responseComplete===true&&obs.busy===false)return reset("response completed",idle);
+    if(obs.responseComplete===true&&obs.busy===false)return reset("response completed",{...idle,recoveryAttempts:0});
     if(now>=state.deadline)return recover("response deadline exceeded");
     return reset("response pending");
   }
