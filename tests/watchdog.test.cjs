@@ -11,6 +11,7 @@ function runWatchdogTests(source, defaults) {
   const code = section('  const watchdogDue','  let insertRetryAt') +
     section('  function saveMarker(', '  function restore(') +
     section('  function watchdog(', '  function show(') +
+    section('  function pauseRecovery(', '  function stop(') +
     section('  function tick(', '  for (const type');
   const harness = new Function('config', `
     let clock=0, enabled=true, count=4, phase='watch', path='/c/old', rolledAt=0,
@@ -53,7 +54,9 @@ function runWatchdogTests(source, defaults) {
         if('limit' in v)limit=v.limit;if('navError' in v)navError=v.navError;
         if('enabled' in v)enabled=v.enabled;if('startingPrompt' in v)startingPrompt=v.startingPrompt;
         if('phase' in v)phase=v.phase;if('error' in v)error=v.error;
+        if('route' in v)location.pathname=v.route;
         if('marker' in v)saveMarker(v.marker);return api;},
+      pause(reason,protect=false){pauseRecovery(reason,protect);return api;},
       state(){return {attempts,status,enabled,phase,marker:persisted};}
     };return api;
   `);
@@ -77,9 +80,17 @@ function runWatchdogTests(source, defaults) {
     const h=harness({defaults}).set({enabled:false}).at(T);
     assert(h.state().attempts===0,'stopped run navigated');
   }));
-  results.push(test('Rate or usage limit stops instead of restarting',()=>{
-    const h=harness({defaults}).set({limit:'usage'}).at(T);
-    assert(!h.state().enabled&&h.state().attempts===0,'limit bypass');
+  results.push(test('Rate or usage limit stays armed without sending or navigating',()=>{
+    const h=harness({defaults}).set({limit:'usage'}).at(T).at(3*T);
+    assert(h.state().enabled&&h.state().marker.serviceHold&&h.state().attempts===0,'limit bypass');
+    h.set({limit:'',e:{},route:'/c/other'}).at(4*T);
+    assert(h.state().marker.serviceHold&&h.state().attempts===0,'route change bypassed service hold');
+    h.set({route:'/c/old',error:true}).at(5*T);
+    assert(h.state().marker.serviceHold&&h.state().attempts===0,'error bypassed service hold');
+    h.set({error:false,e:null}).at(6*T);
+    assert(h.state().marker.serviceHold&&h.state().attempts===0,'missing composer bypassed service hold');
+    h.set({e:{}}).at(7*T);
+    assert(h.state().enabled&&!h.state().marker.serviceHold&&h.state().attempts===0&&h.state().marker.watchdogAt===8*T,'service hold did not clear safely');
   }));
   results.push(test('Unknown drafts and attachments are preserved',()=>{
     for(const e of [{text:'my own draft'},{attachment:true}]){
@@ -101,9 +112,11 @@ function runWatchdogTests(source, defaults) {
     const h=harness({defaults}).set({working:true,error:true,a:{e:{},n:1,text:'error',id:'a1'}}).at(T);
     assert(h.state().attempts===1,'error reset timeout');
   }));
-  results.push(test('Missing starter stops rather than guessing',()=>{
-    const h=harness({defaults}).set({startingPrompt:''}).at(T);
-    assert(!h.state().enabled&&h.state().attempts===0,'missing starter ignored');
+  results.push(test('Missing starter stays armed rather than guessing',()=>{
+    const h=harness({defaults}).set({startingPrompt:''}).at(T).at(2*T);
+    assert(h.state().enabled&&h.state().phase==='retry'&&h.state().attempts===0,'missing starter ignored');
+    h.set({startingPrompt:'Agent A'}).at(3*T);
+    assert(h.state().attempts===1,'saved starter not retried');
   }));
   results.push(test('Persisted overdue deadline is honored after delayed polling',()=>{
     const h=harness({defaults}).set({marker:{watchdogAt:T}}).at(3*T);
@@ -115,6 +128,33 @@ function runWatchdogTests(source, defaults) {
     h.at(120000);assert(h.state().attempts===1&&h.state().marker.watchdogAt===420000,'wrong custom retry');
     h.at(419000);assert(h.state().attempts===1,'early custom retry');
     h.at(420000);assert(h.state().attempts===2,'custom retry not triggered');
+  }));
+  results.push(test('Automatic fault retries without a composer and stays armed',()=>{
+    const h=harness({defaults}).pause('Unexpected fault').at(T-1000);
+    assert(h.state().enabled&&h.state().phase==='retry'&&h.state().attempts===0,'premature retry');
+    h.at(T).at(2*T);
+    assert(h.state().enabled&&h.state().attempts===2,'fault stopped retries');
+  }));
+  results.push(test('Manual draft is preserved and recovery resumes once safe',()=>{
+    const h=harness({defaults}).pause('Manual edit',true).set({e:{text:'my draft'}}).at(T);
+    assert(h.state().enabled&&h.state().attempts===0,'draft not protected');
+    h.set({e:{},working:true}).at(2*T);
+    assert(h.state().attempts===0,'active manual generation interrupted');
+    h.set({working:false}).at(3*T);
+    assert(h.state().attempts===1,'manual pause never recovered');
+  }));
+  results.push(test('Automatic fault retries verified extension-owned draft',()=>{
+    const h=harness({defaults}).set({e:{text:'great lets continue'},marker:{stage:'prepared',expected:'great lets continue'}}).pause('Unexpected error').at(T);
+    assert(h.state().attempts===1&&h.state().marker.recoveryDraft==='great lets continue','verified draft not recovered');
+  }));
+  results.push(test('A manual edit revokes automated draft ownership',()=>{
+    const h=harness({defaults}).set({e:{text:'great lets continue'},marker:{stage:'prepared',expected:'great lets continue'}}).pause('Manual edit',true).at(T);
+    assert(h.state().attempts===0&&h.state().marker.protectDraft,'manual draft discarded');
+  }));
+  results.push(test('Visible progress defers fault recovery',()=>{
+    const h=harness({defaults}).pause('Unexpected error').set({working:true,a:{e:{},n:1,id:'a1',text:'progress'}}).at(T);
+    assert(h.state().attempts===0&&h.state().marker.watchdogAt===2*T,'active progress interrupted');
+    h.at(2*T);assert(h.state().attempts===1,'static generation not recovered');
   }));
   return {passed,results};
 }
