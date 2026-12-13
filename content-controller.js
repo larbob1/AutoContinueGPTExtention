@@ -1,6 +1,6 @@
 "use strict";
 function createContentController({store,makeRuntime,makeAdapter,publish,clock=Date.now}){
- let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0,heartbeatAt=null;
+ let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0,heartbeatAt=null,tickStartedAt=null;
  const id="current-tab";
  function report(s){if(s!==status){status=s;log.push(new Date(clock()).toISOString()+" "+s);if(log.length>100)log.shift()}draw()}
  function progressView(){
@@ -39,13 +39,16 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   if(disposed)return Promise.resolve();
   if(tickPromise)return tickPromise;
   if(uiBusy&&!stopPending)return Promise.resolve();
-  tickPromise=(async()=>{
-   if(stopPending){await runtime.tick();const r=await store.read(id);if(!r.enabled){stopPending=false;bind(r);report("Off")}return}
-   if(!record||(!record.enabled&&!library)){await refresh();if(!record||(!record.enabled&&!library))return}
+  const g=generation;
+  tickStartedAt=clock();
+  const job=(async()=>{
+   if(stopPending){await runtime.tick();if(g!==generation||disposed)return;const r=await store.read(id);if(g===generation&&!disposed&&!r.enabled){stopPending=false;bind(r);report("Off")}return}
+   if(!record||(!record.enabled&&!library)){await refresh();if(g!==generation||disposed||!record||(!record.enabled&&!library))return}
    if(localStop)return;
-   const healthy=await runtime.tick();if(healthy!==false)heartbeatAt=clock();
-  })().catch(error=>report("State unavailable; will retry"+(typeof error?.diagnosticCode==="string"&&/^[A-Z_]{1,40}$/.test(error.diagnosticCode)?" ["+error.diagnosticCode+"]":""))).finally(()=>{tickPromise=null});
-  return tickPromise;
+   const healthy=await runtime.tick();if(healthy!==false&&g===generation&&!disposed&&!localStop)heartbeatAt=clock();
+  })().catch(error=>{if(g===generation&&!disposed)report("State unavailable; will retry"+(typeof error?.diagnosticCode==="string"&&/^[A-Z_]{1,40}$/.test(error.diagnosticCode)?" ["+error.diagnosticCode+"]":""))}).finally(()=>{if(tickPromise===job){tickPromise=null;tickStartedAt=null}});
+  tickPromise=job;
+  return job;
  }
  async function action(type,payload={}){
   if(disposed)return {ok:false,error:"Controller unavailable"};
@@ -97,7 +100,23 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   const o=adapter.observe(prior);
   return {epoch,heartbeatAt,online:o.online===true,authenticated:o.authenticated===true,supported:o.supported===true,serviceReady:o.ready===true,usageLimited:o.usageLimited===true,manualInteraction:o.manualInteraction===true,attachment:o.attachment!==false,protectedDraft:o.draft===true&&!o.ownedDraft&&!record.settings.replaceDraft};
  }
- function wake(requestEpoch){if(disposed||localStop||stopPending||!record?.enabled||epoch!==requestEpoch)return false;void tick();return true}
+ function wake(requestEpoch,request){
+  if(disposed||localStop||stopPending||!record?.enabled||epoch!==requestEpoch)return false;
+  if(request!==undefined&&!["repair-controller","health-check","review-recovery","review-deep-recovery"].includes(request))return false;
+  if(request==="repair-controller"&&tickPromise){
+   const now=clock();
+   if(!uiBusy&&Number.isFinite(now)&&Number.isFinite(tickStartedAt)&&now-tickStartedAt>=120000&&runtime.repair?.()===true){
+    // Fence late acknowledgements and UI updates. Do not replace the
+    // adapter: already-observed submission evidence must survive repair.
+    generation++;tickPromise=null;tickStartedAt=null;
+    report("Controller read stalled; rechecking durable state");
+   }else{
+    report("Controller recovery waiting for outstanding operation; no action repeated");
+    return false;
+   }
+  }
+  void tick();return true;
+ }
  function dispose(){disposed=true;generation++;adapter=null}
  return {tick,action,state,invalidate,dispose,health,wake};
 }
