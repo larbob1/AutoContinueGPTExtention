@@ -83,7 +83,8 @@ function composerNodes(root,selectors){
  return [...new Set(selectors.flatMap(s=>Array.from(root.querySelectorAll(s)).filter(composerVisible)))];
 }
 function findComposerTargets(document){
- const primary=Array.from(document.querySelectorAll("#prompt-textarea")).filter(composerInteractiveVisible);
+ const outsideHistory=e=>!e.closest("[data-message-author-role],nav,aside,[role='dialog'],[aria-modal='true']");
+ const primary=Array.from(document.querySelectorAll("#prompt-textarea")).filter(e=>composerInteractiveVisible(e)&&outsideHistory(e));
  const isEditor=e=>!!e&&!e.disabled&&!e.readOnly&&(e.tagName==="TEXTAREA"||e.isContentEditable===true);
  const scope=e=>e.closest("[data-type='unified-composer']")||e.closest("[data-chatgpt-composer]")||e.closest("form");
  const result=(editor,composer)=>{
@@ -104,7 +105,7 @@ function findComposerTargets(document){
   "[data-type='unified-composer'] [contenteditable='true']",
   "[data-type='unified-composer'] textarea","[data-chatgpt-composer] [contenteditable='true']",
   "[data-chatgpt-composer] textarea"
- ]).filter(e=>composerInteractiveVisible(e)&&isEditor(e)&&!e.closest("[data-message-author-role],nav,aside,[role='dialog'],[aria-modal='true']"));
+ ]).filter(e=>composerInteractiveVisible(e)&&isEditor(e)&&outsideHistory(e));
  const scoped=candidates.map(editor=>({editor,composer:scope(editor)})).filter(({editor,composer})=>{
   if(!composer)return false;
   if(editor.closest("[data-type='unified-composer']")||editor.closest("[data-chatgpt-composer]"))return true;
@@ -166,7 +167,10 @@ function readConversationTurns(document,identity){
  };
  // Tool/system/internal messages can appear between visible conversation
  // turns. They are not user submissions or completed assistant replies.
- const messages=found.filter(e=>["user","assistant"].includes(role(e)));
+ // Exclude role-bearing nodes inside the actual editor or a modal. A
+ // quoted preview or draft must never become transcript evidence.
+ const messages=found.filter(e=>["user","assistant"].includes(role(e))&&
+  !e.closest("#prompt-textarea,[contenteditable='true'],[role='dialog'],[aria-modal='true']"));
  const set=new Set(messages);
  const roots=messages.filter(e=>{
   for(let p=e.parentElement;p;p=p.parentElement)if(set.has(p)&&role(p)===role(e))return false;
