@@ -61,7 +61,17 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
  function tick(){if(running)return running;running=scan().catch(()=>report("Watchdog scan unavailable")).finally(()=>{running=null});return running}
  function onAlarm(a){if(a.name===alarm)void tick()}
  api.alarms.onAlarm.addListener(onAlarm);
- api.alarms.create(alarm,{periodInMinutes:1});
- return {tick};
+ // Creating an alarm with an existing name replaces it and resets its
+ // scheduled firing. A background restart must preserve a valid alarm.
+ async function ensureAlarm(){
+  try{
+   const existing=typeof api.alarms.get==="function"?await deadline(()=>api.alarms.get(alarm)):null;
+   if(existing?.name===alarm&&existing.periodInMinutes===1&&Number.isFinite(existing.scheduledTime))return true;
+   await deadline(()=>api.alarms.create(alarm,{periodInMinutes:1}));
+   return true;
+  }catch{try{report("Watchdog alarm initialization failed")}catch{}return false}
+ }
+ const alarmReady=ensureAlarm();
+ return {tick,alarmReady};
 }
 if(typeof module!=="undefined")module.exports={createProgressSupervisor,withDeadline};
