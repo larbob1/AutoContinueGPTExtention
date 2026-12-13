@@ -12,20 +12,18 @@ import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.support.ui import WebDriverWait
 
-from firefox_smoke import Handler, build_fixture_extension
+from firefox_smoke import Handler, build_fixture_extension, start_firefox
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tabs", type=int, choices=(3, 8), default=3)
+    parser.add_argument("--tabs", type=int, choices=(3, 8, 20), default=3)
     args = parser.parse_args()
     tab_count = args.tabs
-    first_window = 110 if tab_count == 3 else 240
-    second_window = 45 if tab_count == 3 else 120
+    first_window, second_window = {3: (110, 45), 8: (240, 120), 20: (600, 300)}[tab_count]
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -33,7 +31,8 @@ def main():
             archive = build_fixture_extension(Path(tmp))
             options = Options()
             options.add_argument("-headless")
-            with webdriver.Firefox(options=options) as driver:
+            driver, startup_log = start_firefox(options, Path(tmp))
+            with driver:
                 driver.install_addon(str(archive), temporary=True)
                 wait = WebDriverWait(driver, 60)
                 tabs = []
@@ -89,7 +88,7 @@ def main():
                     # between tabs to help timers or inspect progress.
                     time.sleep(first_window)
                     first = [observe(handle) for handle in tabs]
-                    print("First observation:", json.dumps(first), flush=True)
+                    print("First observation:", json.dumps([{**x, "log": (x["log"] or "")[-1500:]} for x in first]), flush=True)
                     def verified(result):
                         words = (result["count"] or "").split()
                         return int(words[0]) if words and words[0].isdigit() else -1
@@ -111,7 +110,7 @@ def main():
                     before = [observe(h) for h in tabs[1:]]
                     time.sleep(second_window)
                     after = [observe(handle) for handle in tabs]
-                    print("Second observation:", json.dumps(after), flush=True)
+                    print("Second observation:", json.dumps([{**x, "log": (x["log"] or "")[-1500:]} for x in after]), flush=True)
                     assert len(after[0]["sent"]) == stopped_count, "Stopped tab submitted again"
                     for i in range(1, tab_count):
                         sent = after[i]["sent"]
