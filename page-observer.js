@@ -232,6 +232,14 @@ function readPage(document,env){
  const completion=!!(hasAnswer&&!generating&&(marker||stableIdle));
  const readinessProblem=!loaded?"page-loading":generating?"generating":!knownTurns?"turn-identity":!turns.length&&env.pathname!=="/"?"turns-missing":turns.length&&last?.role!=="assistant"?"awaiting-assistant":turns.length&&!completion?(fallbackEligible?"completion-settling":"completion-marker"):null;
  const alerts=all("[role='alert'],[data-testid='error-message']").filter(e=>!e.closest("[data-message-author-role],#prompt-textarea")).map(e=>text(e).trim());
+ // Only an explicit non-delivery statement inside the composer can be a
+ // candidate. Generic errors (including "Failed to send"), stale notices,
+ // and conversation text are not positive rejection evidence.
+ // Correlation with a specific attempted submission belongs to page-actions.
+ const sendRejectionKeys=local("[role='alert'],[data-testid='error-message']")
+  .filter(e=>!e.closest("[data-message-author-role],#prompt-textarea,[contenteditable='true']")&&composerInteractiveVisible(e))
+  .filter(e=>/^(?:your message was not sent|message was not sent)[.!]?$/i.test(text(e).trim()))
+  .map(e=>env.identity(e)).filter(k=>typeof k==="string"&&k);
  const usage=alerts.some(t=>/^(?:you(?:'|’)ve (?:reached|hit) (?:your |the )?(?:usage|message|rate|(?:free|plus|pro|go) plan) limit|too many requests|usage limit (?:reached|exceeded)|rate limit (?:reached|exceeded))/i.test(t));
  const full=alerts.some(t=>/^(?:this conversation (?:has reached|is at) (?:its |the )?(?:maximum|limit)|you(?:'|’)ve reached the maximum length for this conversation)/i.test(t));
  const route=env.pathname, ordinary=/^\/c\/[^/]+\/?$/.test(route), scoped=/^\/g\/g-[A-Za-z0-9_-]+\/c\/[A-Za-z0-9_-]+\/?$/.test(route);
@@ -257,6 +265,6 @@ function readPage(document,env){
   usageLimited:usage,contextFull:full,error:alerts.some(t=>/^(?:something went wrong|network error|failed to send)/i.test(t)),
   // Unknown banners, unconfirmed service restoration and generic errors do not
   // authorize retries. Explicit recovery evidence is a separate future adapter.
-  serviceAvailable:false,submitRejected:false,navigationRejected:false,guardToken:env.guardToken};
+  serviceAvailable:false,submitRejected:false,navigationRejected:false,sendRejectionKeys,guardToken:env.guardToken};
 }
 if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction,readConversationTurns,createCompletionTracker,submissionCandidate,renderedPromptMatches};
