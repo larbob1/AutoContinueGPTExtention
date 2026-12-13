@@ -1,5 +1,5 @@
 "use strict";
-const SAFE_STATE_CODES=new Set(["SENDER_FRAME","SENDER_ORIGIN","TAB_ID_READ","TAB_ID_WRITE","LIVE_LEASE_READ","LOCAL_STATE_READ","PRESET_READ","COMMAND_PENDING","COMMAND_EXPIRED"]);
+const SAFE_STATE_CODES=new Set(["SENDER_FRAME","SENDER_ORIGIN","TAB_ID_READ","TAB_ID_WRITE","LIVE_LEASE_READ","LOCAL_STATE_READ","PRESET_READ","COMMAND_PENDING","COMMAND_EXPIRED","TAB_CLOSED"]);
 function installBackgroundTransport({api,bridge,report=()=>{}}){
  const channel="autocontinue:state:v1";
  const commands=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
@@ -17,7 +17,8 @@ function installBackgroundTransport({api,bridge,report=()=>{}}){
   });
  }
  function removed(tabId){
-  Promise.resolve().then(()=>bridge.removed(tabId)).catch(()=>{try{report("Tab session cleanup failed")}catch{}});
+  try{Promise.resolve(bridge.removed(tabId)).catch(()=>{try{report("Tab session cleanup failed")}catch{}})}
+  catch{try{report("Tab session cleanup failed")}catch{}}
  }
  api.runtime.onMessage.addListener(listener);
  api.tabs.onRemoved.addListener(removed);
