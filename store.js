@@ -65,7 +65,29 @@ function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
   }
   async function library(){
     const v=await get(libraryKey);
-    if(v===undefined)return {revision:0,items:[]};
+    if(v===undefined){
+      // This is a library-only migration. Never read legacy tab IDs, session
+      // settings, active runs, or leases. The caller holds the library lane.
+      const legacy=await get("agentPresets:v1");
+      if(legacy===undefined)return {revision:0,items:[]};
+      if(!Number.isSafeInteger(legacy?.revision)||legacy.revision<0||!Array.isArray(legacy.items))
+        throw Error("Invalid legacy saved prompt library");
+      const ids=new Set(),names=new Set(),items=[];
+      for(const item of legacy.items){
+        const name=typeof item?.label==="string"?item.label.trim():"";
+        if(typeof item?.id!=="string"||!item.id.trim()||ids.has(item.id)||!name||name.length>100||
+           names.has(name.toLowerCase())||typeof item.prompt!=="string"||!item.prompt.trim())
+          throw Error("Invalid or conflicting legacy saved prompt");
+        ids.add(item.id);names.add(name.toLowerCase());
+        items.push({id:item.id,name,prompt:item.prompt});
+      }
+      // Retain the source and never replace an existing target (even empty).
+      // If the acknowledgement is lost, the next library read checks the
+      // target again after this write settles.
+      const migrated={revision:0,items};
+      await put(libraryKey,migrated);
+      return migrated;
+    }
     if(!Number.isSafeInteger(v?.revision)||!Array.isArray(v.items)||v.items.some(x=>typeof x?.id!=="string"||typeof x?.name!=="string"||typeof x?.prompt!=="string"))throw Error("Invalid saved prompt library");
     return v;
   }
