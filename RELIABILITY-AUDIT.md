@@ -35,3 +35,7 @@ Local store transactions are now ordered per tab record, with independent preset
 
 ### Authoritative bridge lane separation (second stage)
 Per-browser-tab command and close-cleanup lanes now complement per-record store lanes. Shared identity admission and global action reservation remain serialized. 14 integrated assertions passed, including unrelated authorization and durable Stop during a pending authoritative write. Full browser validation of this change remains pending. The earlier 35-minute endurance run 49055968167 passed, with 150 verified healthy responses and correct zero-progress incident detection in the blocked fixture.
+
+
+### Stop versus optional scheduler cleanup
+Confirmed durable revocation is no longer delayed by optional scheduler cancellation. Pending cancellations are coalesced per identity and the existing scheduler serialization remains authoritative. 10 integrated checks passed. A stalled in-flight acquisition and globally stalled scheduler remain unresolved.

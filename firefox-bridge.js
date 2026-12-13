@@ -2,7 +2,7 @@
 function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,maxQueueAgeMs=6000,readDeadline=task=>task()}){
  const key="autocontinue-tab-identity-v1",prefix="autocontinue-live-lease-v1:";
  const claims=new Map(),blocked=new Set(),stopVersions=new Map(),pendingStops=new Map(),pendingCommands=new Map();
- const closedTabs=new Set(),pendingRemovals=new Map();
+ const closedTabs=new Set(),pendingRemovals=new Map(),pendingCancels=new Map();
  let identityQueue=Promise.resolve(),libraryQueue=Promise.resolve();
  const tabQueues=new Map();
  const serialIdentity=fn=>{const p=identityQueue.then(fn);identityQueue=p.catch(()=>{});return p};
@@ -19,6 +19,16 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
  const valid=id=>typeof id==="string"&&/^[a-zA-Z0-9-]{1,100}$/.test(id);
  const live=async id=>(await readDeadline(()=>api.storage.session.get(prefix+id)))[prefix+id];
  const putLive=(id,value)=>api.storage.session.set({[prefix+id]:value});
+ function cancelWaiting(id){
+  // Revocation, not removal of a waiter, is authoritative Stop. Queue the
+  // optional cleanup before acknowledging Stop, but do not await it.
+  if(!scheduler||pendingCancels.has(id))return;
+  try{
+   const job=Promise.resolve(scheduler.cancel(id));pendingCancels.set(id,job);
+   const release=()=>{if(pendingCancels.get(id)===job)pendingCancels.delete(id)};
+   job.then(release,release);
+  }catch{}
+ }
  function senderTab(sender){
   const tabId=sender?.tab?.id;
   if(!Number.isInteger(tabId)||tabId<0||sender.frameId!==0)fail("SENDER_FRAME");
@@ -91,7 +101,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
     let tokenError=false;
     try{await putLive(id,null)}catch{tokenError=true}
     const stopped=await store.stop(id);
-    if(scheduler)try{await scheduler.cancel(id)}catch{}
+    cancelWaiting(id);
     if(tokenError)throw Error("Run stopped; session revocation failed");
     if(pendingStops.get(tab)===ticket)pendingStops.delete(tab);
     return stopped;
@@ -152,7 +162,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
     blocked.add(id);
     // Retain the claim on uncertain cleanup so a subsequent notification
     // can retry revocation without racing a new owner.
-    try{await putLive(id,null)}finally{await store.stop(id);if(scheduler)try{await scheduler.cancel(id)}catch{}}
+    try{await putLive(id,null)}finally{await store.stop(id);cancelWaiting(id)}
     claims.delete(id);
    }
    pendingStops.delete(tabId);stopVersions.delete(tabId);
