@@ -91,8 +91,10 @@ function decide(state, obs, now) {
       return act("insert-"+state.expectedKind,"retry prompt insertion",{retryAt:now+t.insertRetryMs});
     return reset("waiting for insertion or send button");
   }
-  if(obs.busy!==false||obs.ready!==true||!(obs.blank===true||obs.responseComplete===true)||!obs.readyKey)
-    return reset("chat not ready");
+  if(obs.busy!==false||obs.ready!==true||!(obs.blank===true||obs.responseComplete===true)||!obs.readyKey){
+    const messages={"page-loading":"Waiting for chat page to load","generating":"Response generating; waiting for completion","turn-identity":"Conversation message identities unavailable or ambiguous","turns-missing":"Conversation messages not detected","awaiting-assistant":"Waiting for an assistant response","completion-marker":"Assistant response found; completion control not detected","service-error":"ChatGPT reports an error; waiting for recovery"};
+    return reset(messages[obs.readinessProblem]||"Waiting for confirmed chat readiness");
+  }
   const kind=obs.blank?"start":"repeat";
   return stable("ready:"+obs.pageId+":"+obs.readyKey+":"+kind,t.readyMs,"confirming chat readiness",
     ()=>act("insert-"+kind,"chat ready",{phase:"prepare",operationPage:obs.pageId,expectedKind:kind,deadline:now+t.prepareTimeoutMs,retryAt:now+t.insertRetryMs}));

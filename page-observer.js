@@ -31,7 +31,7 @@ function classifyPage(raw,prior,operation={}){
  const ready=supported&&authenticated&&online&&raw.pageLoaded===true&&raw.composerKnown===true&&known&&!raw.error&&raw.usageLimited===false;
  return {online,supported,authenticated,pageId:raw.pageId,conversationKey:raw.conversationKey,composerKey:raw.composerKey,
   ready,readyKey:blank?"blank":finished?last.id:null,busy,blank,responseComplete:!!finished,
-  pageProblem:raw.pageProblem,navigationAllowed:raw.navigationAllowed,
+  pageProblem:raw.pageProblem,navigationAllowed:raw.navigationAllowed,readinessProblem:raw.error?"service-error":raw.readinessProblem,
   draft:typeof raw.draftText==="string"&&raw.draftText.length>0,ownedDraft:owned,exactPrompt:exact,sendReady:raw.sendEnabled===true,
   accepted:!!accepted,definiteSendFailure:!!failure,sameUnsentDraft:!!failure,newTurn:known&&operation.baselineKnown===true&&((user?.id||null)!==(operation.baselineUserId||null)),
   attachment:raw.attachment!==false,manualInteraction:raw.manualInteraction===true,contextFull:raw.contextFull===true,usageLimited:raw.usageLimited===true,
@@ -110,6 +110,39 @@ function attachmentEvidence(node){
  }
  return true;
 }
+// ChatGPT has used several different wrappers for conversation turns.
+// Preserve DOM order and stable server-visible identities; never invent IDs.
+function readConversationTurns(document){
+ const selectors=[
+  "main [data-message-author-role]",
+  "main [data-conversation-role='user'],main [data-conversation-role='assistant']",
+  "main article[data-turn='user'],main article[data-turn='assistant'],main section[data-turn='user'],main section[data-turn='assistant']",
+  "main [data-chatgpt-search-unit-key$=':user'],main [data-chatgpt-search-unit-key$=':assistant']"
+ ];
+ // One combined query preserves document order even with mixed layouts.
+ const combined=Array.from(document.querySelectorAll(selectors.join(","))).filter(composerVisible);
+ // Keep compatibility with minimal synthetic DOM adapters.
+ const found=combined.length?combined:composerNodes(document,selectors);
+ const role=e=>{
+  const direct=e.getAttribute("data-message-author-role")||e.getAttribute("data-conversation-role")||e.getAttribute("data-turn");
+  const key=e.getAttribute("data-chatgpt-search-unit-key")||"";
+  return direct||(/:(user|assistant)$/.exec(key)?.[1]||null);
+ };
+ const set=new Set(found);
+ const roots=found.filter(e=>{
+  for(let p=e.parentElement;p;p=p.parentElement)if(set.has(p)&&role(p)===role(e))return false;
+  return true;
+ });
+ const turns=roots.map(root=>{
+  const r=role(root);
+  const body=Array.from(root.querySelectorAll("[data-message-author-role],[data-conversation-role]")).find(e=>composerVisible(e)&&role(e)===r)||root;
+  const container=body.closest("[data-testid^='conversation-turn-']")||body.closest("article[data-turn]")||body.closest("section[data-turn]")||root;
+  const id=body.getAttribute("data-message-id")||root.getAttribute("data-message-id")||body.closest("[data-message-id]")?.getAttribute("data-message-id")||container.getAttribute("data-message-id")||root.getAttribute("data-turn-id")||container.getAttribute("data-turn-id");
+  const content=r==="user"?Array.from(body.querySelectorAll("[data-message-content],.whitespace-pre-wrap,.user-message-bubble")).find(composerVisible)||body:body;
+  return {role:r,id,text:content.innerText??content.textContent??"",container};
+ });
+ return turns;
+}
 function readPage(document,env){
  const q=s=>Array.from(document.querySelectorAll(s));
  const visible=composerVisible;
@@ -122,14 +155,16 @@ function readPage(document,env){
  // A visible stop control anywhere on the page is positive evidence of
  // generation. A composer replacement must not conceal that evidence.
  const stop=composerNodes(document,composerStopSelectors);
- const nodes=all("main [data-message-author-role]");
- const turns=nodes.map(e=>({role:e.getAttribute("data-message-author-role"),id:e.getAttribute("data-message-id"),text:text(e)}));
- const lastNode=nodes.at(-1);
- const turnContainer=lastNode?.closest("[data-testid^='conversation-turn-']");
+ const streaming=all(".result-streaming,[data-is-streaming='true'],[data-streaming='true'],[data-message-author-role='assistant'][aria-busy='true']");
+ const observedTurns=readConversationTurns(document);
+ const turns=observedTurns.map(({role,id,text})=>({role,id,text}));
+ const last=observedTurns.at(-1);
  const knownTurns=turns.every(t=>["user","assistant"].includes(t.role)&&typeof t.id==="string"&&t.id.length>0)&&new Set(turns.map(t=>t.id)).size===turns.length;
- // A user message can have a copy action too. Only an identified nonempty
- // assistant turn with a prior user turn can supply completion evidence.
- const completion=knownTurns&&lastNode?.getAttribute("data-message-author-role")==="assistant"&&!!text(lastNode).trim()&&turns.slice(0,-1).some(t=>t.role==="user")&&!!turnContainer&&Array.from(turnContainer.querySelectorAll("button[data-testid='copy-turn-action-button'],button[data-testid='good-response-turn-action-button']")).some(visible);
+ const completionControls="button[data-testid='copy-turn-action-button'],button[data-testid='good-response-turn-action-button'],button[data-testid='bad-response-turn-action-button'],button[data-testid='regenerate-button'],button[aria-label='Copy response' i],button[aria-label='Good response' i],button[aria-label='Bad response' i],button[aria-label='Read aloud' i]";
+ const completion=!!(knownTurns&&last?.role==="assistant"&&last.text.trim()&&turns.slice(0,-1).some(t=>t.role==="user")&&last.container&&Array.from(last.container.querySelectorAll(completionControls)).some(visible));
+ const main=!!document.querySelector("main"),loaded=document.readyState!=="loading"&&main;
+ const generating=stop.length>0||streaming.length>0;
+ const readinessProblem=!loaded?"page-loading":generating?"generating":!knownTurns?"turn-identity":!turns.length&&env.pathname!=="/"?"turns-missing":turns.length&&last?.role!=="assistant"?"awaiting-assistant":turns.length&&!completion?"completion-marker":null;
  const alerts=all("[role='alert'],[data-testid='error-message']").filter(e=>!e.closest("[data-message-author-role],#prompt-textarea")).map(e=>text(e).trim());
  const usage=alerts.some(t=>/^(?:you(?:'|’)ve (?:reached|hit) (?:your |the )?(?:usage|message|rate|(?:free|plus|pro|go) plan) limit|too many requests|usage limit (?:reached|exceeded)|rate limit (?:reached|exceeded))/i.test(t));
  const full=alerts.some(t=>/^(?:this conversation (?:has reached|is at) (?:its |the )?(?:maximum|limit)|you(?:'|’)ve reached the maximum length for this conversation)/i.test(t));
@@ -147,9 +182,9 @@ function readPage(document,env){
  const pageProblem=login?"login":target.problem;
  return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:ordinary||scoped?route.replace(/\/$/,""):null,composerKey:editorOk?env.identity(editable):null,
   pageProblem,navigationAllowed,navigationTarget,
-  composerKnown:editorOk,pageLoaded:document.readyState==="complete"&&!!document.querySelector("main"),
-  turnsKnown:!!document.querySelector("main")&&knownTurns&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
-  generating:stop.length>0?true:editorOk&&stop.length===0&&completion?false:editorOk&&route==="/"&&turns.length===0?false:undefined,
+  composerKnown:editorOk,pageLoaded:loaded,readinessProblem,
+  turnsKnown:main&&knownTurns&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
+  generating:generating?true:editorOk&&completion?false:editorOk&&route==="/"&&turns.length===0?false:undefined,
   completionMarker:completion,draftText:editorOk?readComposerDraft(editable):null,
   sendEnabled:send.length===1&&!send[0].disabled&&send[0].getAttribute("aria-disabled")!=="true",
   attachment:editorOk?attachments:undefined,manualInteraction:env.manualInteraction===true,
@@ -158,4 +193,4 @@ function readPage(document,env){
   // authorize retries. Explicit recovery evidence is a separate future adapter.
   serviceAvailable:false,submitRejected:false,navigationRejected:false,guardToken:env.guardToken};
 }
-if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction};
+if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction,readConversationTurns};

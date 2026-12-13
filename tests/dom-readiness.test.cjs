@@ -5,7 +5,7 @@ async function tests(readPage,classifyPage){
  const env={pathname:"/c/test",online:true,pageId:"doc:/c/test",documentId:"doc",identity:()=>"editor",manualInteraction:false};
  function node(attrs={},txt="",shown=true){return {isConnected:true,tagName:"DIV",innerText:txt,getClientRects:()=>shown?[{}]:[],closest:()=>null,getAttribute:k=>attrs[k]??null,querySelectorAll:()=>[]}}
  function fixture({stop=false,hiddenStop=false,role="assistant",empty=false,duplicate=false,missingId=false,marker=true,composer=true,withUser=true}={}){
-  const markerNode=node(),wrap=node();wrap.querySelectorAll=()=>marker?[markerNode]:[];
+  const markerNode=node(),wrap=node();wrap.querySelectorAll=s=>s.includes("copy-turn-action-button")&&marker?[markerNode]:[];
   const user=node({"data-message-author-role":"user","data-message-id":"u"},"question");
   const last=node({"data-message-author-role":role,"data-message-id":missingId?null:duplicate?"u":"a"},empty?"":"answer");last.closest=s=>s.startsWith("[data-testid")?wrap:null;
   const form=node(),editor=node();editor.tagName="TEXTAREA";editor.value="";editor.closest=s=>s==="form"?form:null;

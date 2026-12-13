@@ -38,13 +38,16 @@ let saved=reloadTest&&location.pathname==="/c/reload-fixture"?JSON.parse(session
 function persist(){if(reloadTest)sessionStorage.setItem(reloadKey,JSON.stringify({sent:window.sent,turns:[...conversation.querySelectorAll("[data-message-author-role]")].map(e=>({role:e.dataset.messageAuthorRole,id:e.dataset.messageId,text:e.textContent})),busy}));}
 editor.addEventListener("input",()=>{button.disabled=busy||!draft()});
 function turn(role,text,id){
- const wrap=document.createElement("article");wrap.dataset.testid="conversation-turn-"+id;
- const body=document.createElement("div");body.dataset.messageAuthorRole=role;body.dataset.messageId=id;body.textContent=text;body.style.whiteSpace="pre-wrap";
+ const wrap=document.createElement("article");
+ const body=document.createElement("div");
+ if(alternate){wrap.dataset.turn=role;wrap.dataset.messageId=id;body.dataset.conversationRole=role}
+ else{wrap.dataset.testid="conversation-turn-"+id;body.dataset.messageAuthorRole=role;body.dataset.messageId=id}
+ body.textContent=text;body.style.whiteSpace="pre-wrap";
  wrap.append(body);conversation.append(wrap);return wrap;
 }
 function completed(id){
  const a=turn("assistant","Synthetic completed response "+n,id);
- const copy=document.createElement("button");copy.type="button";copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
+ const copy=document.createElement("button");copy.type="button";if(alternate)copy.setAttribute("aria-label","Copy response");else copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
  busy=false;if(alternate){button.removeAttribute("data-testid");button.setAttribute("aria-label","Send prompt")}else button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();
  window.completedAt.push(Date.now());persist();
 }
