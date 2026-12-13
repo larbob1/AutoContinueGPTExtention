@@ -1,9 +1,10 @@
-"""Three isolated synthetic conversations in one real Firefox process.
+"""Isolated synthetic conversations in one real Firefox process.
 
 Never connects to ChatGPT. The existing loopback-only extension builder
 is reused unchanged. The foreground tab is left alone during each
 observation window to exercise background-tab scheduling.
 """
+import argparse
 import json
 import tempfile
 import threading
@@ -18,12 +19,13 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 from firefox_smoke import Handler, build_fixture_extension
 
-TAB_COUNT = 3
-FIRST_WINDOW_SECONDS = 110
-SECOND_WINDOW_SECONDS = 45
-
-
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tabs", type=int, choices=(3, 8), default=3)
+    args = parser.parse_args()
+    tab_count = args.tabs
+    first_window = 110 if tab_count == 3 else 240
+    second_window = 45 if tab_count == 3 else 120
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -56,12 +58,13 @@ def main():
                         const panel = document.getElementById('autocontinue-firefox-panel')?.shadowRoot;
                         return {sent: [...window.sent],
                             status: panel?.getElementById('status')?.textContent,
+                            count: panel?.getElementById('count')?.textContent,
                             log: panel?.getElementById('log')?.value};
                     """)
 
                 try:
                     # Configure all tabs independently before enabling any.
-                    for i in range(TAB_COUNT):
+                    for i in range(tab_count):
                         if i:
                             driver.switch_to.new_window("tab")
                         editor = "contenteditable" if i % 2 else "textarea"
@@ -84,33 +87,40 @@ def main():
 
                     # Leave the last tab in the foreground. Do not switch
                     # between tabs to help timers or inspect progress.
-                    time.sleep(FIRST_WINDOW_SECONDS)
+                    time.sleep(first_window)
                     first = [observe(handle) for handle in tabs]
                     print("First observation:", json.dumps(first), flush=True)
+                    def verified(result):
+                        words = (result["count"] or "").split()
+                        return int(words[0]) if words and words[0].isdigit() else -1
+
                     for i, result in enumerate(first):
                         sent = result["sent"]
                         assert len(sent) >= 2, f"Tab {i} failed to make two submissions"
+                        assert 1 <= verified(result) <= len(sent), f"Tab {i} has invalid verified progress"
                         assert sent[0] == f"Offline starter {i}", f"Wrong starter in tab {i}"
                         assert all(s == f"Offline repeat {i}" for s in sent[1:]), (
                             f"Unexpected duplicate starter or cross-tab prompt in tab {i}"
                         )
 
-                    # Stop only tab zero, leaving the other two running.
+                    # Stop only tab zero, leaving all other tabs running.
                     activate(tabs[0])
                     enabled("stop").click()
                     wait.until(lambda _: not control("stop").is_enabled())
                     stopped_count = len(observe(tabs[0])["sent"])
-                    before = [len(observe(h)["sent"]) for h in tabs[1:]]
-                    time.sleep(SECOND_WINDOW_SECONDS)
+                    before = [observe(h) for h in tabs[1:]]
+                    time.sleep(second_window)
                     after = [observe(handle) for handle in tabs]
                     print("Second observation:", json.dumps(after), flush=True)
                     assert len(after[0]["sent"]) == stopped_count, "Stopped tab submitted again"
-                    for i in range(1, TAB_COUNT):
+                    for i in range(1, tab_count):
                         sent = after[i]["sent"]
-                        assert len(sent) > before[i-1], f"Tab {i} stopped progressing"
+                        assert len(sent) > len(before[i-1]["sent"]), f"Tab {i} stopped submitting"
+                        assert verified(after[i]) > verified(before[i-1]), f"Tab {i} stopped verifying responses"
+                        assert verified(after[i]) <= len(sent), f"Tab {i} overcounted responses"
                         assert sent[0] == f"Offline starter {i}"
                         assert all(s == f"Offline repeat {i}" for s in sent[1:])
-                    print("Multi-tab smoke passed: per-tab progress, prompt isolation and isolated Stop.")
+                    print(f"{tab_count}-tab smoke passed: per-tab verified progress, prompt isolation and isolated Stop.")
                 finally:
                     for handle in tabs:
                         try:
