@@ -1,0 +1,38 @@
+"use strict";
+const {decide}=require("../core.js");
+const {createRuntime}=require("../runtime.js");
+const {createStore}=require("../store.js");
+async function tests(decide,createRuntime,createStore){
+ const R=[],check=(n,v)=>{if(!v)throw Error(n);R.push(n)};
+ let now=1000,seq=0,disk={},record,granted=true,editor="empty",manual=false,limited=false,effects=[],grantHook=null;
+ const id="tab",settings={startingPrompt:"start",repeatingPrompt:"next",replaceDraft:false};
+ const durable=createStore({storage:{get:async k=>({[k]:disk[k]}),set:async v=>Object.assign(disk,JSON.parse(JSON.stringify(v)))},makeId:()=>"e-"+(++seq),clock:()=>now});
+ record=await durable.saveSettings(id,0,settings);record=await durable.arm(id,record.revision);
+ const store={...durable,acquireAction:async()=>{if(grantHook){const hook=grantHook;grantHook=null;hook()}return granted?{issuedAt:now,expiresAt:now+5000}:null}};
+ const observe=()=>({guardToken:editor+":"+manual+":"+limited,pageId:"p",composerKey:"c",readyKey:"blank",online:true,supported:true,authenticated:true,ready:true,busy:false,blank:true,responseComplete:false,draft:editor!=="empty",ownedDraft:editor==="owned",exactPrompt:editor==="owned",sendReady:editor!=="empty",newTurn:false,accepted:false,attachment:false,manualInteraction:manual,usageLimited:limited});
+ const rt=createRuntime({id,store,decide,observe,clock:()=>now,execute:a=>{effects.push(a);if(a==="insert-start"){editor="owned";return true}if(a==="send-start"){editor="empty";return true}return false}});
+ const tick=async t=>{now=t;await rt.tick();return durable.read(id)};
+ await tick(1000);await tick(2000);record=await tick(3000);
+ check("starter inserted once",effects.join(",")==="insert-start"&&record.checkpoint.state.phase==="prepare");
+ granted=false;await tick(4000);await tick(5000);record=await tick(103000);
+ check("queued owned draft survives expiry",editor==="owned"&&record.checkpoint.state.phase==="prepare"&&effects.length===1);
+ manual=true;editor="user";record=await tick(104000);
+ check("manual edit clears prior stability",record.checkpoint.state.stableKey===null&&editor==="user");
+ manual=false;granted=true;record=await tick(1804000);
+ check("protected draft survives thirty minutes and available action window",effects.length===1&&editor==="user"&&record.progress.sequence===0);
+ limited=true;record=await tick(1805000);
+ check("usage limit persists while user draft protected",record.checkpoint.state.serviceHold===true&&effects.length===1);
+ limited=false;editor="empty";record=await tick(1806000);
+ check("missing limit banner cannot clear durable hold",record.checkpoint.state.serviceHold===true&&effects.length===1);
+ check("Stop clears enabled state and progress",await rt.stop()&&(await durable.read(id)).enabled===false&&(await durable.read(id)).progress===null);
+ await tick(1807000);check("stopped runtime does not act",effects.length===1);
+ record=await durable.read(id);record=await durable.arm(id,record.revision);rt.resumeAfterArm(record.epoch);
+ await tick(1810000);await tick(1811000);await tick(1812000);
+ check("explicit fresh lease can prepare a new starter",effects.join(",")==="insert-start,insert-start");
+ await tick(1813000);
+ grantHook=()=>{editor="user";manual=true};
+ record=await tick(1814000);
+ check("manual change during grant prevents submission and rolls back",effects.length===2&&editor==="user"&&record.checkpoint.state.phase==="prepare");
+ return R;
+}
+tests(decide,createRuntime,createStore).then(r=>console.log(`${r.length} interrupted preparation checks passed`)).catch(e=>{console.error(e);process.exitCode=1});
