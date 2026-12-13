@@ -27,12 +27,14 @@ function createStateTransport({send,timeoutMs=8000,timers={set:setTimeout,clear:
  if(typeof send!=="function")throw Error("Missing state transport");
  const channel="autocontinue:state:v1";
  async function request(type,fields={}){
+  const tagged=(code)=>Object.assign(Error("State transport: "+code),{diagnosticCode:code});
   let timer;
   // A timeout is not cancellation or proof that a background write failed.
   const result=await Promise.race([
-   Promise.resolve().then(()=>send({...fields,channel,type})),
-   new Promise((_,reject)=>{timer=timers.set(()=>reject(Error("State request timed out: "+type)),timeoutMs)})
+   Promise.resolve().then(()=>send({...fields,channel,type})).catch(()=>{throw tagged("MESSAGE_REJECTED")}),
+   new Promise((_,reject)=>{timer=timers.set(()=>reject(tagged("MESSAGE_TIMEOUT")),timeoutMs)})
   ]).finally(()=>timers.clear(timer));
+  if(result===undefined||result===null)throw tagged("MESSAGE_NO_RESPONSE");
   if(result?.ok!==true||!Object.hasOwn(result,"value")){
    const error=Error("State request not confirmed: "+type);
    error.diagnosticCode=SAFE_STATE_CODES.has(result?.code)?result.code:"STATE_COMMAND_FAILED";throw error;
@@ -43,13 +45,13 @@ function createStateTransport({send,timeoutMs=8000,timers={set:setTimeout,clear:
   if(!value||typeof value.enabled!=="boolean"||!Number.isSafeInteger(value.revision)||value.revision<0||
      !value.settings||typeof value.settings.startingPrompt!=="string"||typeof value.settings.repeatingPrompt!=="string"||
      typeof value.settings.replaceDraft!=="boolean"||(value.enabled&&(typeof value.epoch!=="string"||!value.epoch)))
-   throw Error("Invalid state response");
+   throw Object.assign(Error("Invalid state response"),{diagnosticCode:"INVALID_RECORD"});
   return value;
  }
  function library(value){
   if(!value||!Number.isSafeInteger(value.revision)||value.revision<0||!Array.isArray(value.items)||
     !value.items.every(p=>p&&typeof p.id==="string"&&typeof p.name==="string"&&typeof p.prompt==="string"))
-   throw Error("Invalid saved prompt response");
+   throw Object.assign(Error("Invalid saved prompt response"),{diagnosticCode:"INVALID_LIBRARY"});
   return value;
  }
  return {

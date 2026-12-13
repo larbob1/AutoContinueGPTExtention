@@ -87,3 +87,6 @@ The first two real Firefox smoke runs timed out waiting for the prompt editor to
 
 ## Navigation safety at the final effect boundary
 Recovery navigation now requires confirmed idle generation both in the action adapter and immediately before the DOM navigation effect. This is independent of the core decision and protects against stale or future erroneous recovery decisions. Two additional synthetic action checks cover active and unknown generation. The Firefox startup issue remains under investigation; this is a separate prevention fix.
+
+## Firefox transport diagnostic refinement
+Real Firefox confirmed the panel mounts with a shadow root, but initial state retrieval fails without a classified background response. Content transport now distinguishes rejected messages, absent replies, timeouts, invalid record and invalid library shapes without exposing exception details. The loopback-only browser test captures relevant Firefox console lines on initialization failure. These diagnostics do not fix or establish the cause of the startup failure. Six synthetic checks passed.

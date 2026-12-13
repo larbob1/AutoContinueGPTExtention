@@ -16,6 +16,7 @@ from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.firefox.options import Options
+from selenium.webdriver.firefox.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +68,13 @@ def main():
             archive = build_fixture_extension(Path(tmp))
             options = Options()
             options.add_argument("-headless")
-            with webdriver.Firefox(options=options) as driver:
+            # Browser console diagnostics are confined to this synthetic fixture.
+            options.set_preference("devtools.console.stdout.content", True)
+            options.set_preference("extensions.logging.enabled", True)
+            options.set_preference("browser.dom.window.dump.enabled", True)
+            log_path = Path(tmp) / "geckodriver.log"
+            service = Service(log_output=str(log_path))
+            with webdriver.Firefox(options=options, service=service) as driver:
                 driver.install_addon(str(archive), temporary=True)
                 driver.get(f"http://127.0.0.1:{server.server_port}/")
                 wait = WebDriverWait(driver, 60)
@@ -85,6 +92,11 @@ def main():
                             starterDisabled: root?.getElementById('starter')?.disabled};
                     """)
                     print("Fixture initialization diagnostic:", json.dumps(diagnostic), flush=True)
+                    if log_path.exists():
+                        lines = log_path.read_text(errors="replace").splitlines()
+                        selected = [line for line in lines if any(term in line.lower() for term in (
+                            "autocontinue", "javascript error", "background", "receiving end", "extensionerror"))]
+                        print("Firefox diagnostic log:", "\\n".join(selected[-40:]), flush=True)
                     raise
                 assert driver.execute_script("return window.sent.length") == 0
                 starter = control("starter")
