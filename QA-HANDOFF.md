@@ -23,7 +23,30 @@ Freeze and record the exact checked-out branch SHA, OS, Firefox, geckodriver and
 
 ## Remaining gates
 
-- All three existing issues remain open. #9 additionally requires a real same-ID upgrade and an approved distribution plan.
+- Issues #9–#12 remain open. #9 additionally requires an approved release identity, distribution plan and release-package upgrade validation.
 - Full-document starter transition before observed acceptance remains unresolved; no blind resend.
 - Permanent browser/storage stalls, unknown rejection signals, closed-root host exposure and retained closed-tab/legacy storage remain limitations. Do not claim 100% reliability.
 - No release identity switch, merge to main, signing, or publication before owner approval and independent evidence.
+
+
+## Independent QA cycle 2 evidence
+
+Candidate `9cd931f23bead7bd8ad6633b5ba6eef55e91cbb2`, CachyOS Linux, Firefox 162.0, geckodriver 0.37.1, Selenium 4.55.0. Results below are reported by the independent local QA agent, not fresh execution by the development agent.
+
+| Issue | Independently reported result | Remaining gate |
+|---|---|---|
+| [#9](../../issues/9) | Actual v9 source restricted to loopback; saved synthetic multiline preset via UI; in-place same-ID candidate replacement preserved ID, name and text through reload; zero sends in eight seconds | Approved final ID/version, release-package upgrade |
+| [#10](../../issues/10) | Injected synchronous SecurityError reached recovery-failure classification; silent return did not; changed document cleared evidence | Actual service failure evidence; no automatic retry of ambiguous navigation |
+| [#11](../../issues/11) | Generic alert: one click, zero posts in 12 seconds. Explicit composer-local non-delivery: two clicks, one post, then successful Stop | Actual service rejection semantics |
+| [#12](../../issues/12) | Stock seed fixture timed out because session storage was unavailable to its content script; independently patched disposable background seed passed | Rerun exact committed fixture correction |
+
+The committed fixture correction `d7356922ab37ad148c39d2281ad2134d509445ac` routes fixed synthetic seeds through a loopback-scoped background listener, confirms both writes by readback and fails immediately on an explicit error marker. Production code, permissions and manifest are unchanged. No fresh test execution is claimed for the committed correction.
+
+### Next QA cycle (focused)
+
+1. Record exact checkout SHA, rerun `python tests/firefox_upgrade_rehearsal.py` and update #12 with actual result. Do not close on source review alone.
+2. Supply the complete cycle-2 regression and installation results, including failures and skipped cases; rerun on the new SHA where needed.
+3. Prioritize one supervised live cycle on a permitted normal account, with a harmless prompt and immediate Stop after a confirmed continuation. If login, account availability, or permissions block it, report BLOCKED. Never bypass a usage hold, and do not continue on uncertain acceptance.
+4. Record sanitized evidence in LIVE-VALIDATION.md or a GitHub issue comment, clearly separating live from loopback tests.
+
+No live success has yet been established by the reports available in GitHub. A new issue is not required for a duplicate finding. Keep production changes frozen until new evidence identifies a specific defect.
