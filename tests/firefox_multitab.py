@@ -16,7 +16,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.support.ui import WebDriverWait
 
-from firefox_smoke import Handler, build_fixture_extension, start_firefox
+from firefox_smoke import Handler, build_fixture_extension, start_firefox, panel_snapshot
 
 def main():
     parser = argparse.ArgumentParser()
@@ -53,13 +53,9 @@ def main():
 
                 def observe(handle):
                     activate(handle)
-                    return driver.execute_script("""
-                        const panel = document.getElementById('autocontinue-firefox-panel')?.shadowRoot;
-                        return {sent: [...window.sent],
-                            status: panel?.getElementById('status')?.textContent,
-                            count: panel?.getElementById('count')?.textContent,
-                            log: panel?.getElementById('log')?.value};
-                    """)
+                    result = panel_snapshot(driver, strict=True)
+                    result["sent"] = driver.execute_script("return [...window.sent]")
+                    return result
 
                 try:
                     # Configure all tabs independently before enabling any.
