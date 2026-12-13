@@ -16,13 +16,28 @@ The Firefox-only rewrite is now the development implementation on main. The prev
 - Prefer DOM observation over rapid polling; use a low-frequency alarm to check controller health. Report failures and waiting reasons without logging prompts.
 - Browser restart, tab restoration, suspended tabs, site changes, and manual stops require integration tests.
 
-## Current implementation
-core.js is a pure decision function. Its observations (including accepted, definiteSendFailure, responseComplete and pageId) are adapter contracts, not implemented live DOM detectors. Actions are intentions only. The adapter must supply reliable evidence, atomically checkpoint operations, and handle navigation and failure; it must not infer acceptance merely from an empty composer. New chat confirmation requires a fresh document or verified unique chat identity. Successful new-chat confirmation now takes precedence over the failed-navigation retry timer.
+## Current implementation and known blockers
 
-Run: node tests/core.test.cjs
+The content script mounts a panel, uses a single controller per tab, and observes the page approximately once per second. The core, DOM adapter, storage bridge, scheduler and background watchdog are wired. The ordinary submission path waits for a completed response, inserts the configured prompt, checks the actual Send control, clicks once and verifies acceptance. Optional feedback controls are not mandatory: a stable answer with an idle composer is alternative completion evidence. Missing website message IDs can use document-local DOM identities, which are not durable reload evidence.
+
+| Area | Current state |
+| --- | --- |
+| Composer and completion detection | Alternate editors, turn layouts, missing message IDs and absent feedback controls are covered by offline Firefox tests. Live compatibility remains unverified. |
+| Starter acceptance | Same-document home-to-chat transition and reload after observed acceptance are implemented. Full-document transition before any acceptance is observed remains unresolved. No blind resend. |
+| Startup | Background transport, identity, leases and startup diagnostics are implemented; actual browser failures still require diagnosis. |
+| Scheduling | Exclusive action windows and per-tab queues are implemented. Permanently unsettled shared storage writes can still block progress. |
+| User activity | The blanket 30-second pause was removed. Composer edits invalidate stale evidence; protected drafts, attachments and Stop remain authoritative. |
+| Recovery | Generic errors or silence do not prove a failed submission or restored service availability. The adapter does not yet implement positive rejection evidence. |
+
+Latest tested production-code commit: `c554274f6b4b7dfa3c4b206f87daed7275291981`. [Reliability run 49089917194](https://github.com/larbob1/AutoContinueGPTExtention/actions/runs/49089917194) passed 59 Node test files, four standard/alternate Firefox smoke configurations, the ID-less and marker-less existing-chat scenarios, and exact candidate installation. Extended stress and endurance were not complete at inspection. These are offline fixtures, not live ChatGPT certification.
 
 ## Release gate
-No release until real Firefox tests cover send verification, repeated failures, reload/restart, intentional stop, chat rollover, usage-limit waiting, drafts, and long-running operation. No claims of guaranteed uptime.
+
+Use [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) and [LIVE-VALIDATION.md](LIVE-VALIDATION.md). Freeze the tested candidate, complete all gates and verify a supervised live existing-chat and blank-chat run before release. No guarantees of uninterrupted operation.
+
+## Historical engineering notes
+
+The following sections are retained as a dated-by-commit development history, not current implementation instructions. Statements about unimplemented wiring and the old 30-second manual-input pause describe earlier revisions.
 
 ## Panel design
 The new on-page panel is 460px wide, responsive to narrow desktop windows, with a scrollable settings area and always-visible Enable/Stop controls. The dark palette is retained, with distinct primary, secondary, and destructive buttons. It includes saved prompt management, separate starting and repeating prompt fields, explicit draft replacement, recovery information, and diagnostics. The panel is a standalone component with an injected onAction handler and setState updates; it does not yet connect to browser storage or the core engine. Run node tests/panel.test.cjs for validation and button-state contracts; visual and interaction testing in real Firefox is still required.
