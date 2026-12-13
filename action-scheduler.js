@@ -1,7 +1,7 @@
 "use strict";
-function createActionScheduler({storage,clock=Date.now,windowMs=5000,waiterTtlMs=15000,readDeadline=task=>task()}){
+function createActionScheduler({storage,clock=Date.now,windowMs=5000,waiterTtlMs=15000,readDeadline=task=>task(),report=()=>{}}){
  const key="autocontinue:action-window:v1";
- let tail=Promise.resolve();
+ let tail=Promise.resolve(),pendingWrite=null;
  function serial(fn){const job=tail.then(fn);tail=job.catch(()=>{});return job}
  function validOwner(owner){return typeof owner==="string"&&owner.length>0&&owner.length<=256}
  async function load(){
@@ -18,8 +18,27 @@ function createActionScheduler({storage,clock=Date.now,windowMs=5000,waiterTtlMs
   if(now<state.lastClock)return {now,state:null};
   return {now,state:{...state,lastClock:now,grant:g&&now<g.expiresAt?g:null,waiters:state.waiters.filter(w=>now-w.seenAt<waiterTtlMs)}};
  }
- const save=state=>storage.set({[key]:state});
+ async function save(state){
+  const marker={startedAt:clock(),reported:false};
+  pendingWrite=marker;
+  try{await storage.set({[key]:state})}
+  finally{if(pendingWrite===marker)pendingWrite=null}
+ }
+ function stalled(){
+  if(!pendingWrite)return false;
+  const age=clock()-pendingWrite.startedAt;
+  if(!Number.isFinite(age)||age<0||age<8000)return false;
+  if(!pendingWrite.reported){
+   pendingWrite.reported=true;
+   try{report("Scheduler write pending; no competing reservation issued")}catch{}
+  }
+  return true;
+ }
  function acquire(owner,eligible=()=>true){
+  // Once a write is known stalled, decline additional reservations without
+  // accumulating more queued promises. The original write retains ownership.
+  if(!validOwner(owner)||typeof eligible!=="function")return Promise.reject(Error("Invalid scheduler request"));
+  if(stalled())return Promise.resolve(null);
   return serial(async()=>{
    if(!validOwner(owner)||typeof eligible!=="function")throw Error("Invalid scheduler request");
    // Eligibility is synchronous and side-effect free. Check both before
