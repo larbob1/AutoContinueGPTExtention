@@ -123,11 +123,18 @@ function createDomEffects({document,window,read,inputScope=createInputScope()}){
   return {editor,button:buttons.length===1?buttons[0]:null};
  }
  function same(raw,latest){
-  return latest.pageId===raw.pageId&&latest.composerKey===raw.composerKey&&latest.online===true&&
-    latest.supported===true&&latest.authenticated===true&&latest.usageLimited===false&&latest.attachment===false&&
-    latest.manualInteraction!==true&&latest.draftText===raw.draftText;
+  return latest.pageId===raw.pageId&&latest.documentId===raw.documentId&&latest.composerKey===raw.composerKey&&
+    latest.pageLoaded===true&&latest.composerKnown===true&&latest.turnsKnown===true&&
+    latest.online===true&&latest.supported===true&&latest.authenticated===true&&latest.usageLimited===false&&latest.attachment===false&&
+    latest.manualInteraction!==true&&latest.draftText===raw.draftText&&
+    latest.blankRoute===raw.blankRoute&&latest.completionMarker===raw.completionMarker&&
+    latest.contextFull===raw.contextFull&&latest.error===raw.error&&
+    JSON.stringify(latest.turns)===JSON.stringify(raw.turns);
  }
- function current(raw){const latest=read();return same(raw,latest)&&latest.generating===false}
+ function current(raw,requireSend=false){
+  const latest=read();
+  return same(raw,latest)&&latest.generating===false&&latest.error===false&&latest.contextFull===false&&(!requireSend||latest.sendEnabled===true);
+ }
  return {
   insert(prompt,raw,replace){
    const {editor}=targets();
@@ -152,7 +159,7 @@ function createDomEffects({document,window,read,inputScope=createInputScope()}){
   },
   send(raw,prompt){
    const {editor,button}=targets();
-   if(!editor||!button||!current(raw)||raw.draftText!==prompt||button.disabled||
+   if(!editor||!button||!current(raw,true)||raw.draftText!==prompt||button.disabled||
       button.getAttribute("aria-disabled")==="true")return false;
    button.click();return true;
   },
