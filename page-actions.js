@@ -87,11 +87,14 @@ function createPageActions({read,classify,effects,clock=Date.now}){
     Number.isFinite(now)&&Number.isFinite(attempt.at)&&now>=attempt.at&&now-attempt.at<=30000&&
     raw.documentId===op.documentId&&raw.pageId===op.pageId&&raw.composerKey===op.composerKey&&
     raw.online===true&&raw.supported===true&&raw.authenticated===true&&raw.pageLoaded===true&&
-    raw.turnsKnown===true&&raw.generating===false&&raw.attachment===false&&raw.usageLimited===false&&
-    !raw.manualInteraction&&!raw.contextFull&&!raw.error&&raw.sendEnabled===true&&
+    raw.turnsKnown===true&&raw.generating!==true&&raw.attachment===false&&raw.usageLimited===false&&
+    !raw.manualInteraction&&!raw.contextFull&&!raw.error&&
     raw.draftText===attempt.prompt&&sameTurnEvidence(raw.turns,attempt.turns);
    if(!same)delete op.sendAttempt;
-   else submitRejected=Array.isArray(raw.sendRejectionKeys)&&raw.sendRejectionKeys.some(key=>!attempt.previousKeys.includes(key));
+   // A settling response marker can temporarily make idle state unknown.
+   // Retain the local attempt only; never classify failure until idle and
+   // the enabled Send control are positively confirmed.
+   else submitRejected=raw.generating===false&&raw.sendEnabled===true&&Array.isArray(raw.sendRejectionKeys)&&raw.sendRejectionKeys.some(key=>!attempt.previousKeys.includes(key));
   }
   let navigationRejected=false;
   if(navigationFailure){
