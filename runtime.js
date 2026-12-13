@@ -7,6 +7,8 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
  const canonical=s=>JSON.stringify(Object.keys(s||{}).sort().map(k=>[k,s[k]]));
  const fields=["guardToken","pageId","readyKey","composerKey","online","supported","authenticated","busy","ready","blank","responseComplete","draft","ownedDraft","exactPrompt","sendReady","newTurn","accepted","definiteSendFailure","sameUnsentDraft","manualInteraction","attachment","contextFull","usageLimited","serviceAvailable","recoveryFailed"];
  const guard=o=>JSON.stringify(fields.map(k=>o[k]));
+ const knownActions=new Set(["insert-start","insert-repeat","send-start","send-repeat","retry-send","new-chat"]);
+ const actionLabel=a=>knownActions.has(a)?a:"unknown action";
  async function persistStop(){
   if(stopWrite)return stopWrite;
   if(!stopPending)return true;
@@ -41,30 +43,35 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
    if(canonical(saved)!==canonical(next))await store.checkpoint(id,lease,record.revision,next);
    if(current(g))report(d.reason||"Waiting");return;
   }
+  const label=actionLabel(d.action);
   // Request a short exclusive window before committing an action. A denied
   // window leaves the previous phase untouched; no send intent is fabricated.
   const grant=typeof store.acquireAction==="function"?await store.acquireAction(id,lease,record.revision):null;
   if(!current(g))return;
   if(typeof store.acquireAction==="function"&&(!grant||clock()>=grant.expiresAt)){
-   report("Waiting for browser-wide action window");return;
+   report("Waiting for browser-wide action window ["+label+"]");return;
   }
   Object.assign(next,prepareIntent(d.action,{prior,next,before,settings:record.settings,epoch:lease}));
   const committed=await store.checkpoint(id,lease,record.revision,next);
   if(!current(g))return;
   const authorized=await store.authorize(id,lease,committed.revision);
   if(!current(g))return;
-  if(!authorized){report("Lease changed");return}
+  if(!authorized){report("Lease changed ["+label+"]");return}
   const latest=observe(prior),age=clock()-at;
   if(!current(g))return;
   const rollback=()=>store.checkpoint(id,lease,committed.revision,{...only(prior),stableKey:null,stableSince:null,stableAt:null});
-  if(!latest||age<0||age>5000||(grant&&(clock()<grant.issuedAt||clock()>=grant.expiresAt))||guard(latest)!==guard(before)||latest.usageLimited===true||latest.manualInteraction||latest.attachment){
-   await rollback();if(current(g))report("Browser changed; rechecking readiness");return;
+  const rejection=!latest?"missing observation":age<0||age>5000?"stale observation":
+   grant&&(clock()<grant.issuedAt||clock()>=grant.expiresAt)?"expired action window":
+   latest.usageLimited===true?"usage limit":latest.manualInteraction?"manual activity":
+   latest.attachment?"attachment":guard(latest)!==guard(before)?"changed evidence":null;
+  if(rejection){
+   await rollback();if(current(g))report("Browser changed; rechecking readiness ["+label+": "+rejection+"]");return;
   }
   // Adapter must synchronously verify target and act. Only false proves no effect.
   if(!current(g))return;
-  if(grant&&(clock()<grant.issuedAt||clock()>=grant.expiresAt)){await rollback();return}
+  if(grant&&(clock()<grant.issuedAt||clock()>=grant.expiresAt)){await rollback();if(current(g))report("Expired action window ["+label+"]");return}
   const applied=execute(d.action,{before:latest,prior,next,settings:record.settings,epoch:lease});
-  if(applied===false){await rollback();if(current(g))report("Action not applied; rechecking");return}
+  if(applied===false){await rollback();if(current(g))report("Action not applied; rechecking ["+label+"]");return}
   if(applied!==true)throw Error("Uncertain effect");
   if(current(g))report(d.reason||"Awaiting evidence");
  }
