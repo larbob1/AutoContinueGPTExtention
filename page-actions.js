@@ -32,6 +32,9 @@ function createPageActions({read,classify,effects,clock=Date.now}){
    else if(raw.draftText===expected){op.owned=true;delete op.pendingInsertion}
   }
   let evidence=op;
+  // An in-memory operation cannot be used on a different document, even
+  // when a test adapter or route happens to reuse a page identifier.
+  if(op.documentId&&op.documentId!==raw.documentId)evidence={};
   // Never restore draft ownership from a previous document.
   if(!manualInvalidated&&!op.submitted&&["verify","response"].includes(prior.phase)&&
      typeof prior.intentConversation==="string"&&prior.intentConversation===raw.conversationKey&&
@@ -96,6 +99,18 @@ function createPageActions({read,classify,effects,clock=Date.now}){
    observed.accepted=false;
   }
   if(prior.phase==="response"&&(!observed.accepted||observed.latestAssistantId===evidence.baselineAssistantId))observed.responseComplete=false;
+  // Once exact adjacent acceptance has been observed for our own local
+  // operation, retain that user ID. Older turns can subsequently disappear
+  // from the rendered transcript without losing already-proved acceptance.
+  // This never relaxes first acceptance or restores an unverified click.
+  if(["verify","response"].includes(prior.phase)&&observed.accepted&&
+     op.submitted&&op.documentId&&op.documentId===raw.documentId&&
+     observed.latestUserId&&evidence.submitted&&(!op.confirmedUserId||op.confirmedUserId===observed.latestUserId)){
+   op={...op,pageId:raw.pageId,composerKey:raw.composerKey,
+    startedBlank:op.startedBlank&&raw.blankRoute===true,
+    confirmedUserId:observed.latestUserId,owned:false};
+   delete op.sendAttempt;
+  }
   return {raw,observed,evidence};
  }
  function observe(prior){return snapshot(prior).observed}
