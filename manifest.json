@@ -1,44 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "AutoContinue Firefox (development)",
-  "version": "0.2.0",
-  "description": "Tab-local prompt continuation with saved prompts and independent settings.",
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "auto-continue-rewrite@local.example",
-      "strict_min_version": "128.0"
-    }
-  },
-  "permissions": [
-    "storage",
-    "sessions",
-    "tabs"
-  ],
-  "host_permissions": [
-    "https://chatgpt.com/*",
-    "https://chat.openai.com/*"
-  ],
-  "background": {
-    "scripts": [
-      "background.js"
-    ]
-  },
-  "content_scripts": [
-    {
-      "matches": [
-        "https://chatgpt.com/*",
-        "https://chat.openai.com/*"
-      ],
-      "js": [
-        "loop.js",
-        "panel.js",
-        "content.js"
-      ],
-      "run_at": "document_idle",
-      "all_frames": false
-    }
-  ],
-  "action": {
-    "default_title": "AutoContinue: Stop current tab"
-  }
+  "name": "AutoContinue Firefox (popup repair)",
+  "version": "0.2.1",
+  "description": "Direct prompt continuation with browser-owned controls and saved prompts.",
+  "browser_specific_settings": {"gecko": {"id": "auto-continue-rewrite@local.example", "strict_min_version": "128.0"}},
+  "permissions": ["storage", "sessions", "tabs"],
+  "host_permissions": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
+  "action": {"default_title": "AutoContinue", "default_popup": "popup.html"},
+  "content_scripts": [{"matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"], "js": ["loop.js"], "run_at": "document_idle", "all_frames": false}]
 }
