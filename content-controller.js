@@ -1,6 +1,6 @@
 "use strict";
 function createContentController({store,makeRuntime,makeAdapter,publish,clock=Date.now}){
- let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0,heartbeatAt=null,tickStartedAt=null,renderFailed=false;
+ let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0,heartbeatAt=null,tickStartedAt=null,renderFailed=false,libraryRequest=null;
  const id="current-tab";
  function report(s){if(s!==status){status=s;log.push(new Date(clock()).toISOString()+" "+s);if(log.length>100)log.shift()}draw()}
  function progressView(){
@@ -9,7 +9,7 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   const elapsed=now-v.lastProgressAt;
   return {count:v.sequence,progressOverdue:elapsed>=1800000,progressMinutes:Math.floor(elapsed/60000)};
  }
- function state(){return {...progressView(),ready:!!record&&!!library&&!stopPending,enabled:stopPending||(!localStop&&record?.enabled===true),settings:record?.settings||{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},presets:library?.items||[],status,log:[...log]}}
+ function state(){return {...progressView(),ready:!!record&&!stopPending,libraryReady:!!library,enabled:stopPending||(!localStop&&record?.enabled===true),settings:record?.settings||{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},presets:library?.items||[],status,log:[...log]}}
  // The panel is a view, not an automation or Stop authority. A rendering
  // failure cannot interrupt the local stop latch or durable state writes.
  function draw(){
@@ -32,16 +32,25 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   }
  };
  const runtime=makeRuntime({id,store:proxy,observe:s=>adapter.observe(s),execute:(a,c)=>!disposed&&!localStop&&record?.enabled===true&&c.epoch===epoch?adapter.execute(a,c):false,prepareIntent:(a,c)=>adapter.prepareIntent(a,c),onStatus:report});
- async function refresh(){
+ function loadLibrary(){
+  if(libraryRequest)return libraryRequest;
+  const g=generation;
+  const job=Promise.resolve().then(()=>store.listPresets()).then(l=>{
+   if(g===generation&&!disposed){library=l;draw()}
+  }).catch(()=>{
+   if(g===generation&&!disposed&&!record?.enabled)report("Saved prompt library unavailable; chat settings remain usable");
+  }).finally(()=>{if(libraryRequest===job)libraryRequest=null});
+  libraryRequest=job;return job;
+ }
+ async function refresh({presets=false}={}){
   const g=generation,r=await store.read(id);
   if(g!==generation||disposed)return;
   bind(r);
-  // Active runs already have durable prompt settings. Never make their
-  // startup or Stop depend on the optional saved-prompt library.
   if(r.enabled||stopPending)return;
-  const l=await store.listPresets();
-  if(g!==generation||disposed)return;
-  library=l;draw();
+  // Presets are optional. Their latency or failure must not delay a run,
+  // settings save, Stop, or the controller's polling loop.
+  if(presets)await loadLibrary();
+  else if(!library)void loadLibrary();
  }
  function tick(){
   if(disposed)return Promise.resolve();
@@ -51,7 +60,8 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   tickStartedAt=clock();
   const job=(async()=>{
    if(stopPending){await runtime.tick();if(g!==generation||disposed)return;const r=await store.read(id);if(g===generation&&!disposed&&!r.enabled){stopPending=false;bind(r);report("Off")}return}
-   if(!record||(!record.enabled&&!library)){await refresh();if(g!==generation||disposed||!record||(!record.enabled&&!library))return}
+   if(!record){await refresh();if(g!==generation||disposed||!record)return}
+   else if(!record.enabled&&!library&&!stopPending)void loadLibrary();
    if(localStop)return;
    const healthy=await runtime.tick();if(healthy!==false&&g===generation&&!disposed&&!localStop)heartbeatAt=clock();
   })().catch(error=>{if(g===generation&&!disposed)report("State unavailable; will retry"+(typeof error?.diagnosticCode==="string"&&/^[A-Z_]{1,40}$/.test(error.diagnosticCode)?" ["+error.diagnosticCode+"]":""))}).finally(()=>{if(tickPromise===job){tickPromise=null;tickStartedAt=null}});
@@ -74,11 +84,11 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   try{
    if(tickPromise)await tickPromise;
    stillCurrent();
-   await refresh();
+   await refresh({presets:type==="save-preset"||type==="delete-preset"});
    stillCurrent();
    if(!record)throw Error("State unavailable");
    if(record.enabled)throw Error("Stop before editing or enabling");
-   if(!library)throw Error("Saved prompt library unavailable");
+   if((type==="save-preset"||type==="delete-preset")&&!library)throw Error("Saved prompt library unavailable");
    let preset;
    if(type==="enable"){
     if(record.enabled)throw Error("Already active");

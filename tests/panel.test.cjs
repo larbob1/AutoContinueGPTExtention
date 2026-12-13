@@ -19,6 +19,7 @@ function tests(validateSettings,validatePreset,controls,markup){
  check("empty prompt rejected",rejects(validatePreset,{name:"Test",prompt:""}));
  check("unready cannot enable",!controls({validSettings:true}).enable);
  check("saved settings allow enable",controls({ready:true,validSettings:true}).enable);
+ check("library failure does not block chat settings",controls({ready:true,libraryReady:false,validSettings:true}).enable&&!controls({ready:true,libraryReady:false,validPreset:true}).savePreset);
  check("dirty settings block enable",!controls({ready:true,validSettings:true,dirty:true}).enable);
  check("valid dirty settings save",controls({ready:true,validSettings:true,dirty:true}).saveSettings);
  check("running locks edits",!controls({ready:true,enabled:true}).edit);

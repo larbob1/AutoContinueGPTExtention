@@ -68,10 +68,10 @@ function sameSettings(a,b){
 function samePresets(a,b){
  return a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((p,i)=>p.id===b[i]?.id&&p.name===b[i]?.name&&p.prompt===b[i]?.prompt);
 }
-function controls({ready=false,enabled=false,pending=false,dirty=false,selected=false,validPreset=false,validSettings=false}) {
+function controls({ready=false,libraryReady=ready,enabled=false,pending=false,dirty=false,selected=false,validPreset=false,validSettings=false}) {
   return {enable:ready&&!enabled&&!pending&&!dirty&&validSettings,stop:enabled,
-    edit:ready&&!enabled&&!pending,savePreset:ready&&!enabled&&!pending&&validPreset,
-    deletePreset:ready&&!enabled&&!pending&&selected,saveSettings:ready&&!enabled&&!pending&&dirty&&validSettings};
+    edit:ready&&!enabled&&!pending,savePreset:ready&&libraryReady&&!enabled&&!pending&&validPreset,
+    deletePreset:ready&&libraryReady&&!enabled&&!pending&&selected,saveSettings:ready&&!enabled&&!pending&&dirty&&validSettings};
 }
 // Store only a UI boolean, independently of run state. Coalesce changes
 // while a write is pending and ignore a late initial read after user input.
@@ -138,7 +138,8 @@ function mountPanel({onAction,initial={},onCollapse=()=>{}}) {
   const dirty=()=>!sameSettings(value(),data.settings);
   function sync(){
     const c=controls({...data,pending,dirty:dirty(),selected:!!selected,validPreset:valid(validatePreset,preset()),validSettings:valid(validateSettings,value())});
-    for(const id of ["presets","name","starter","repeat","replace","expand-starter"]) $(id).disabled=!c.edit;
+    for(const id of ["name","starter","repeat","replace","expand-starter"]) $(id).disabled=!c.edit;
+    $("presets").disabled=!c.edit||data.libraryReady===false;
     $("clear-settings").disabled=!c.edit;
     if(!c.edit&&editorDialog.open)closeEditor();
     for(const [id,flag] of [["enable","enable"],["stop","stop"],["save-preset","savePreset"],["delete-preset","deletePreset"],["save-settings","saveSettings"]]) $(id).disabled=!c[flag];
