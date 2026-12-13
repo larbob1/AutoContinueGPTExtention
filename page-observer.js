@@ -79,6 +79,31 @@ function findComposerTargets(document){
  if(scoped.length===1)return result(scoped[0].editor,scoped[0].composer);
  return {problem:primary.length||candidates.length?"composer-unrecognized":"editor-missing"};
 }
+// Rich-text editors can expose an empty paragraph or invisible caret marker
+// as rendered text. Preserve any actual text exactly; only collapse an
+// otherwise empty editor with no embedded objects or noneditable content.
+function readComposerDraft(editor){
+ if(editor.tagName==="TEXTAREA")return editor.value;
+ const rendered=editor.innerText??editor.textContent??"";
+ const empty=s=>typeof s==="string"&&/^[\s\u200B\u2060\uFEFF]*$/.test(s);
+ if(empty(rendered)&&empty(editor.textContent??rendered)&&
+    editor.querySelectorAll("img,svg,canvas,video,audio,iframe,object,embed,input,button,hr,table,[contenteditable='false'],[data-attachment-id]").length===0)return "";
+ // Some embedded objects have no rendered text. A nonempty sentinel
+ // keeps them protected instead of treating the composer as empty.
+ return rendered||editor.textContent||"\uFFFC";
+}
+function attachmentEvidence(node){
+ const id=node.getAttribute("data-testid")||"",label=node.getAttribute("aria-label")||"";
+ if(/remove (?:attachment|file)/i.test(label)||/file-preview|upload-progress|attachment-(?:card|preview|item|chip)/i.test(id))return true;
+ // An add-file button is a permanent composer control, not a selected file.
+ // Never ignore an attachment preview, remove control, or unknown container.
+ const button=node.tagName==="BUTTON"||node.getAttribute("role")==="button";
+ if(button&&(/^(?:attachment-button|attachments-button|attachment-picker|attachment-picker-button|add-attachment|add-attachment-button|composer-attachment-button|composer-attachments-button)$/i.test(id)||
+  /^(?:add attachments?|attach files?|add files?|add photos and files|upload files?)$/i.test(label))){
+  return Array.from(node.querySelectorAll("[data-testid*='file-preview'],[data-testid*='upload-progress'],[aria-label*='remove attachment' i],[aria-label*='remove file' i]")).some(composerVisible);
+ }
+ return true;
+}
 function readPage(document,env){
  const q=s=>Array.from(document.querySelectorAll(s));
  const visible=composerVisible;
@@ -112,14 +137,14 @@ function readPage(document,env){
  const navigationAllowed=(route==="/"||ordinary)&&(temporary.length===0||temporary.length===1&&temporary[0]==="true");
  const navigationTarget=navigationAllowed?(temporary.length?"/?temporary-chat=true":"/"):null;
  const login=all("a[href*='/auth/login'],button[data-testid='login-button']").length>0;
- const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress']").length>0;
+ const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress'],[aria-label*='remove attachment' i],[aria-label*='remove file' i],[data-attachment-id]").some(attachmentEvidence);
  const pageProblem=login?"login":target.problem;
  return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:ordinary||scoped?route.replace(/\/$/,""):null,composerKey:editorOk?env.identity(editable):null,
   pageProblem,navigationAllowed,navigationTarget,
   composerKnown:editorOk,pageLoaded:document.readyState==="complete"&&!!document.querySelector("main"),
   turnsKnown:!!document.querySelector("main")&&knownTurns&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
   generating:stop.length>0?true:editorOk&&stop.length===0&&completion?false:editorOk&&route==="/"&&turns.length===0?false:undefined,
-  completionMarker:completion,draftText:editorOk?(editable.tagName==="TEXTAREA"?editable.value:text(editable)):null,
+  completionMarker:completion,draftText:editorOk?readComposerDraft(editable):null,
   sendEnabled:send.length===1&&!send[0].disabled&&send[0].getAttribute("aria-disabled")!=="true",
   attachment:editorOk?attachments:undefined,manualInteraction:env.manualInteraction===true,
   usageLimited:usage,contextFull:full,error:alerts.some(t=>/^(?:something went wrong|network error|failed to send)/i.test(t)),
@@ -127,4 +152,4 @@ function readPage(document,env){
   // authorize retries. Explicit recovery evidence is a separate future adapter.
   serviceAvailable:false,submitRejected:false,navigationRejected:false,guardToken:env.guardToken};
 }
-if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets};
+if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence};

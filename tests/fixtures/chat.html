@@ -23,6 +23,9 @@ if(alternate){
  editor.closest("form").setAttribute("data-chatgpt-composer","");
  if(editor.tagName==="TEXTAREA")editor.name="prompt-textarea";else editor.classList.add("ProseMirror");
  button.removeAttribute("data-testid");button.setAttribute("aria-label","Send prompt");
+ // The picker is always visible, even when no file is selected.
+ const picker=document.createElement("button");picker.type="button";picker.dataset.testid="attachment-button";picker.setAttribute("aria-label","Attach files");picker.textContent="Attach";editor.closest("form").append(picker);
+ if(editor.isContentEditable)editor.innerHTML="<p><br></p>";
 }
 const draft=()=>editor.tagName==="TEXTAREA"?editor.value:editor.innerText;
 const clearDraft=()=>{if(editor.tagName==="TEXTAREA")editor.value="";else editor.textContent=""};
