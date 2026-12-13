@@ -60,7 +60,9 @@ function mountPanel({onAction,initial={}}) {
     if(!c.edit&&editorDialog.open)closeEditor();
     for(const [id,flag] of [["enable","enable"],["stop","stop"],["save-preset","savePreset"],["delete-preset","deletePreset"],["save-settings","saveSettings"]]) $(id).disabled=!c[flag];
     $("status").textContent=data.status||(data.enabled?"Enabled":"Off");
-    $("count").textContent=Number.isInteger(data.count)?data.count+" sent":"";
+    $("count").textContent=Number.isInteger(data.count)?data.count+" verified"+(data.progressOverdue?" | 30+ min without response":""):"";
+    $("count").title=Number.isInteger(data.progressMinutes)?data.progressMinutes+" minutes since last verified response or activation":"";
+    $("count").style.color=data.progressOverdue?"#f0aaaa":"";
     root.querySelector(".panel").classList.toggle("running",data.enabled);
     if(Array.isArray(data.log)) $("log").value=data.log.join("\n");
   }

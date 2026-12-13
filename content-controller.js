@@ -3,7 +3,13 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
  let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0,heartbeatAt=null;
  const id="current-tab";
  function report(s){if(s!==status){status=s;log.push(new Date(clock()).toISOString()+" "+s);if(log.length>100)log.shift()}draw()}
- function state(){return {ready:!!record&&!!library&&!stopPending,enabled:stopPending||(!localStop&&record?.enabled===true),settings:record?.settings||{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},presets:library?.items||[],status,log:[...log]}}
+ function progressView(){
+  const v=record?.progress,now=clock();
+  if(localStop||stopPending||record?.enabled!==true||!v||v.epoch!==record.epoch||!Number.isSafeInteger(v.sequence)||v.sequence<0||!Number.isFinite(v.lastProgressAt)||!Number.isFinite(now)||now<v.lastProgressAt)return {count:null,progressOverdue:false,progressMinutes:null};
+  const elapsed=now-v.lastProgressAt;
+  return {count:v.sequence,progressOverdue:elapsed>=1800000,progressMinutes:Math.floor(elapsed/60000)};
+ }
+ function state(){return {...progressView(),ready:!!record&&!!library&&!stopPending,enabled:stopPending||(!localStop&&record?.enabled===true),settings:record?.settings||{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},presets:library?.items||[],status,log:[...log]}}
  function draw(){if(!disposed)publish(state())}
  function bind(r){record=r;const e=r.enabled?r.epoch:null;if(e!==epoch||!adapter){epoch=e;adapter=makeAdapter()}draw();return r}
  const proxy={...store,

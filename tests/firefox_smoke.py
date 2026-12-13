@@ -144,6 +144,12 @@ def main():
                     raise
                 assert driver.execute_script("return window.sent.slice(0,2)") == [
                     "Offline starting prompt", "Offline repeat prompt"]
+                def verified_count(_):
+                    label = control("count").text
+                    words = label.split()
+                    return len(words) >= 2 and words[0].isdigit() and int(words[0]) >= 2 and words[1] == "verified"
+                wait.until(verified_count)
+                assert int(control("count").text.split()[0]) <= driver.execute_script("return window.sent.length")
                 enabled_control("stop").click()
                 wait.until(lambda _: not control("stop").is_enabled())
                 count = driver.execute_script("return window.sent.length")
