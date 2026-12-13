@@ -81,6 +81,13 @@ test("fresh scoped candidate is correlated only with the exact owned submission"
  assert.equal(f.actions.observe(verify).definiteSendFailure,false);
  assert.deepEqual(f.calls,["send","send"]);
 });
+test("temporary unknown idle state retains correlation but cannot authorize a retry",()=>{
+ const f=submitted();
+ f.raw.sendRejectionKeys=["fresh"];f.raw.generating=undefined;f.raw.sendEnabled=false;
+ assert.equal(f.actions.observe(verify).definiteSendFailure,false);
+ f.advance(3000);f.raw.generating=false;f.raw.sendEnabled=true;
+ assert.equal(f.actions.observe(verify).definiteSendFailure,true);
+});
 test("generic errors, silence, changed state and expired evidence never establish rejection",()=>{
  const f=submitted();assert.equal(f.actions.observe(verify).definiteSendFailure,false);
  f.raw.error=true;assert.equal(f.actions.observe(verify).definiteSendFailure,false);
