@@ -28,4 +28,30 @@ answer.innerText="changed";assert.equal(read().responseComplete,false);
 now=10000;assert.equal(read().responseComplete,true);
 mode="unknown";assert.equal(read().responseComplete,false);
 mode="voice";assert.equal(read().responseComplete,false);now=13000;assert.equal(read().responseComplete,true);
-console.log("Markerless completion, stable answer, idle voice mode, generation and unknown control checks passed");
+// Explicit feedback controls may render before a response settles.
+const marker=node();let feedback=true;
+answer.querySelectorAll=s=>feedback&&s.includes("copy-turn-action-button")?[marker]:[];
+mode="unknown";now=14000;env.completionTracker(null);
+assert.equal(read().responseComplete,false);
+now=16999;assert.equal(read().responseComplete,false);
+now=17000;assert.equal(read().responseComplete,true);
+// Positive composer busy evidence wins even with the feedback control present.
+let busy=true;
+form.getAttribute=k=>k==="aria-busy"&&busy?"true":null;
+assert.equal(read().busy,true);assert.equal(read().responseComplete,false);
+busy=false;now=18000;assert.equal(read().responseComplete,false);
+now=21000;assert.equal(read().responseComplete,true);
+// Changing the answer resets even the explicit-marker path.
+answer.innerText="more text";assert.equal(read().responseComplete,false);
+now=24000;assert.equal(read().responseComplete,true);
+// Offline and manual interruptions require fresh completion stability.
+env.online=false;assert.equal(read().responseComplete,false);
+env.online=true;now=25000;assert.equal(read().responseComplete,false);
+now=28000;assert.equal(read().responseComplete,true);
+env.manualInteraction=true;assert.equal(read().responseComplete,false);
+env.manualInteraction=false;now=29000;assert.equal(read().responseComplete,false);
+now=32000;assert.equal(read().responseComplete,true);
+// An active turn container also overrides apparent completion.
+answer.getAttribute=k=>k==="aria-busy"?"true":k==="data-message-author-role"?"assistant":k==="data-message-id"?"a":null;
+assert.equal(read().busy,true);assert.equal(read().responseComplete,false);
+console.log("Completion stability, interruption and explicit busy evidence checks");
