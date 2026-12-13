@@ -8,6 +8,11 @@ function tests(classifyPage){
  const op={pageId:"p",composerKey:"e",submitted:true,baselineKnown:true,baselineUserId:"u",baselineAssistantId:"a"};
  const observed=(turns,o=op)=>classifyPage({...raw,turns},prior,o);
  check("adjacent repeat accepted",observed([u,a,n,b]).accepted);
+ const earlier={role:"assistant",id:"earlier",text:"Intermediate assistant message"};
+ check("multiple assistant messages before baseline accepted",observed([u,earlier,a,n,b]).accepted);
+ check("intervening user before baseline assistant rejected",!observed([u,{...u,id:"other"},a,n,b]).accepted);
+ check("extra assistant after captured baseline rejected",!observed([u,a,earlier,n,b]).accepted);
+ check("later identical user still cannot be attributed",!observed([u,earlier,a,n,b,later]).accepted);
  check("later identical repeat not attributed to original click",!observed([u,a,n,b,later]).accepted);
  check("intervening different prompt rejects later matching prompt",!observed([u,a,{...n,text:"different"},b,later]).accepted);
  check("missing baseline user rejected",!observed([a,n,b]).accepted);

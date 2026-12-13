@@ -33,6 +33,10 @@ async function tests(createPageActions,classifyPage,createStore){
  check("reload never owns draft",!adapter.observe(restored).ownedDraft);
  raw.turns=[u,a,n,done];raw.generating=false;raw.completionMarker=true;
  check("new response after reload verifies completion",adapter.observe({...restored,phase:"response"}).responseComplete);
+ const intermediate={role:"assistant",id:"intermediate",text:"Intermediate response"};
+ raw.turns=[u,intermediate,a,n,done];check("reload accepts baseline containing multiple assistant messages",adapter.observe(restored).accepted);
+ raw.turns=[u,{...u,id:"intervening"},a,n,done];check("reload rejects intervening user in captured baseline",!adapter.observe(restored).accepted);
+ raw.turns=[u,a,intermediate,n,done];check("reload rejects changed final baseline assistant",!adapter.observe(restored).accepted);
  raw.turns=[u,a];check("old response not new completion",!adapter.observe({...restored,phase:"response"}).responseComplete);
  raw.turns=[u,a,n,done];raw.conversationKey="/c/other";check("other conversation cannot confirm send",!adapter.observe(restored).accepted);
  raw.conversationKey="/c/one";raw.turns=[n,done];check("missing baseline fails closed",!adapter.observe(restored).accepted);

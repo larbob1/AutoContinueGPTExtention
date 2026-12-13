@@ -1,4 +1,15 @@
 "use strict";
+// A single user prompt can produce several consecutive assistant messages.
+ // The next user must immediately follow the captured final assistant, with
+ // no intervening user between the captured baseline user and assistant.
+function submissionCandidate(turns,userId,assistantId){
+ if(userId==null&&assistantId==null)return turns[0]||null;
+ if(!userId||!assistantId)return null;
+ const u=turns.findIndex(t=>t.role==="user"&&t.id===userId);
+ const a=turns.findIndex(t=>t.role==="assistant"&&t.id===assistantId);
+ if(u<0||a<=u||!turns.slice(u+1,a+1).every(t=>t.role==="assistant"))return null;
+ return turns[a+1]?.role==="user"?turns[a+1]:null;
+}
 function classifyPage(raw,prior,operation={}){
  const supported=raw.supported===true, authenticated=raw.authenticated===true, online=raw.online===true;
  const turns=Array.isArray(raw.turns)?raw.turns:[];
@@ -14,15 +25,7 @@ function classifyPage(raw,prior,operation={}){
  const owned=operation.pageId===raw.pageId&&operation.composerKey===raw.composerKey&&operation.owned===true&&exact;
  // Match the first user turn directly after the captured baseline, not
  // merely the newest turn whose text happens to equal the expected prompt.
- let candidate=null;
- if(known&&operation.baselineKnown===true){
-  if(operation.baselineUserId==null&&operation.baselineAssistantId==null){
-   candidate=turns[0];
-  }else if(operation.baselineUserId&&operation.baselineAssistantId){
-   const i=turns.findIndex(t=>t.role==="user"&&t.id===operation.baselineUserId);
-   if(i>=0&&turns[i+1]?.role==="assistant"&&turns[i+1].id===operation.baselineAssistantId)candidate=turns[i+2];
-  }
- }
+ const candidate=known&&operation.baselineKnown===true?submissionCandidate(turns,operation.baselineUserId,operation.baselineAssistantId):null;
  const matching=known&&operation.submitted===true&&!!user&&candidate?.role==="user"&&candidate.id===user.id&&user.id!==operation.baselineUserId&&user.text===expected&&operation.pageId===raw.pageId;
  const accepted=matching&&raw.draftText==="";
  // Deliberately do not infer a failed send from an empty composer, a generic
@@ -226,4 +229,4 @@ function readPage(document,env){
   // authorize retries. Explicit recovery evidence is a separate future adapter.
   serviceAvailable:false,submitRejected:false,navigationRejected:false,guardToken:env.guardToken};
 }
-if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction,readConversationTurns,createCompletionTracker};
+if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction,readConversationTurns,createCompletionTracker,submissionCandidate};

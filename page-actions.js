@@ -1,6 +1,7 @@
 "use strict";
 let adapterSequence=0;
 const resolveComposerTargets=typeof module!=="undefined"&&module.exports?require("./page-observer.js").findComposerTargets:findComposerTargets;
+const resolveSubmissionCandidate=typeof module!=="undefined"&&module.exports?require("./page-observer.js").submissionCandidate:submissionCandidate;
 function createInputScope(){
  let editor=null;
  return {run(target,fn){const previous=editor;editor=target;try{return fn()}finally{editor=previous}},
@@ -20,11 +21,9 @@ function createPageActions({read,classify,effects}){
      typeof prior.intentConversation==="string"&&prior.intentConversation===raw.conversationKey&&
      typeof prior.intentUser==="string"&&prior.intentUser&&!prior.intentUser.startsWith("local-turn:")&&
      typeof prior.intentAssistant==="string"&&!prior.intentAssistant.startsWith("local-turn:")&&raw.turnsKnown===true){
-   const turns=raw.turns||[],i=turns.findIndex(t=>t.role==="user"&&t.id===prior.intentUser);
-   const previous=turns[i+1],candidate=turns[i+2];
+   const turns=raw.turns||[],candidate=resolveSubmissionCandidate(turns,prior.intentUser,prior.intentAssistant);
    const expected=prior.expectedKind==="start"?prior.startingPrompt:prior.repeatingPrompt;
-   if(i>=0&&previous?.role==="assistant"&&previous.id===prior.intentAssistant&&
-      candidate?.role==="user"&&candidate.text===expected&&
+   if(candidate?.role==="user"&&candidate.text===expected&&
       turns.filter(t=>t.role==="user").at(-1)?.id===candidate.id){
     evidence={pageId:raw.pageId,composerKey:raw.composerKey,baselineKnown:true,
       baselineUserId:prior.intentUser,baselineAssistantId:prior.intentAssistant,submitted:true,owned:false};
