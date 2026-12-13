@@ -2,6 +2,7 @@
 let adapterSequence=0;
 const resolveComposerTargets=typeof module!=="undefined"&&module.exports?require("./page-observer.js").findComposerTargets:findComposerTargets;
 const resolveSubmissionCandidate=typeof module!=="undefined"&&module.exports?require("./page-observer.js").submissionCandidate:submissionCandidate;
+const matchRenderedPrompt=typeof module!=="undefined"&&module.exports?require("./page-observer.js").renderedPromptMatches:renderedPromptMatches;
 function createInputScope(){
  let editor=null;
  return {run(target,fn){const previous=editor;editor=target;try{return fn()}finally{editor=previous}},
@@ -38,7 +39,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
      typeof prior.intentAssistant==="string"&&!prior.intentAssistant.startsWith("local-turn:")&&raw.turnsKnown===true){
    const turns=raw.turns||[],candidate=resolveSubmissionCandidate(turns,prior.intentUser,prior.intentAssistant);
    const expected=prior.expectedKind==="start"?prior.startingPrompt:prior.repeatingPrompt;
-   if(candidate?.role==="user"&&candidate.text===expected&&
+   if(candidate?.role==="user"&&matchRenderedPrompt(candidate.text,expected)&&
       turns.filter(t=>t.role==="user").at(-1)?.id===candidate.id){
     evidence={pageId:raw.pageId,composerKey:raw.composerKey,baselineKnown:true,
       baselineUserId:prior.intentUser,baselineAssistantId:prior.intentAssistant,submitted:true,owned:false};
@@ -48,7 +49,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
   // document. Require the first matching user turn and the same document.
   if(op.submitted&&op.startedBlank&&op.documentId&&op.documentId===raw.documentId&&
      op.pageId!==raw.pageId&&raw.blankRoute===false&&raw.turnsKnown===true&&
-     raw.turns?.[0]?.role==="user"&&raw.turns[0].text===prior.startingPrompt&&prior.expectedKind==="start"){
+     raw.turns?.[0]?.role==="user"&&matchRenderedPrompt(raw.turns[0].text,prior.startingPrompt)&&prior.expectedKind==="start"){
    evidence={...op,pageId:raw.pageId,composerKey:raw.composerKey};
   }
   // A confirmed starter may survive a subsequent reload in the exact same

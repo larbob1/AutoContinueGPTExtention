@@ -8,6 +8,11 @@ function tests(classifyPage){
  const op={pageId:"p",composerKey:"e",submitted:true,baselineKnown:true,baselineUserId:"u",baselineAssistantId:"a"};
  const observed=(turns,o=op)=>classifyPage({...raw,turns},prior,o);
  check("adjacent repeat accepted",observed([u,a,n,b]).accepted);
+ check("outer rendering whitespace does not obscure acceptance",observed([u,a,{...n,text:"\n next \n"},b]).accepted);
+ check("interior wording change still rejected",!observed([u,a,{...n,text:"ne xt"},b]).accepted);
+ check("normalized matching still rejects a later manual turn",!observed([u,a,{...n,text:" next "},b,later]).accepted);
+ check("line ending normalization preserves multiline content",classifyPage({...raw,turns:[u,a,{...n,text:"one\r\ntwo"},b]},{...prior,repeatingPrompt:"one\ntwo"},op).accepted);
+ check("line break removal still rejected",!classifyPage({...raw,turns:[u,a,{...n,text:"one two"},b]},{...prior,repeatingPrompt:"one\ntwo"},op).accepted);
  check("no new user distinguished",observed([u,a]).submissionProblem==="no-new-user");
  check("changed baseline distinguished",observed([u,{...a,id:"replacement"},n,b]).submissionProblem==="baseline-changed");
  check("different prompt distinguished",observed([u,a,{...n,text:"different"},b]).submissionProblem==="text-mismatch");

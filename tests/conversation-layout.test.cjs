@@ -16,6 +16,11 @@ const doc={readyState:"interactive",querySelector:s=>s==="main"?node():null,quer
 const env={pathname:"/c/test",pageId:"doc:/c/test",documentId:"doc",online:true,identity:()=>"editor"};
 const state={enabled:true,phase:"idle",startingPrompt:"start",repeatingPrompt:"great lets continue"};
 assert.deepEqual(readConversationTurns(doc).map(({role,id})=>[role,id]),[["user","u"],["assistant","a"]]);
+const actual=node({}, "Actual message"),label=node({}, "Decorative label");
+userWrap.querySelectorAll=s=>s.includes("data-message-author-role")?[user]:[];
+user.querySelectorAll=s=>s==="[data-message-content]"?[actual]:s===".whitespace-pre-wrap"?[label]:[];
+assert.equal(readConversationTurns(doc)[0].text,"Actual message");
+userWrap.querySelectorAll=()=>[];user.querySelectorAll=()=>[];
 let raw=readPage(doc,env),obs=classifyPage(raw,state);
 assert.equal(obs.responseComplete,true);
 let d=decide(state,obs,0);

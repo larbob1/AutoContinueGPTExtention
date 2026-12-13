@@ -10,6 +10,12 @@ function submissionCandidate(turns,userId,assistantId){
  if(u<0||a<=u||!turns.slice(u+1,a+1).every(t=>t.role==="assistant"))return null;
  return turns[a+1]?.role==="user"?turns[a+1]:null;
 }
+// Compare rendered message text, not the actual editable draft. Rendering
+// can normalize line endings and outer whitespace; interior text must match.
+function renderedPromptMatches(text,prompt){
+ const normalize=s=>s.replace(/\r\n?/g,"\n").trim();
+ return typeof text==="string"&&typeof prompt==="string"&&!!normalize(prompt)&&normalize(text)===normalize(prompt);
+}
 function classifyPage(raw,prior,operation={}){
  const supported=raw.supported===true, authenticated=raw.authenticated===true, online=raw.online===true;
  const turns=Array.isArray(raw.turns)?raw.turns:[];
@@ -26,7 +32,7 @@ function classifyPage(raw,prior,operation={}){
  // Match the first user turn directly after the captured baseline, not
  // merely the newest turn whose text happens to equal the expected prompt.
  const candidate=known&&operation.baselineKnown===true?submissionCandidate(turns,operation.baselineUserId,operation.baselineAssistantId):null;
- const matching=known&&operation.submitted===true&&!!user&&candidate?.role==="user"&&candidate.id===user.id&&user.id!==operation.baselineUserId&&user.text===expected&&operation.pageId===raw.pageId;
+ const matching=known&&operation.submitted===true&&!!user&&candidate?.role==="user"&&candidate.id===user.id&&user.id!==operation.baselineUserId&&renderedPromptMatches(user.text,expected)&&operation.pageId===raw.pageId;
  const accepted=matching&&raw.draftText==="";
  // Distinguish actual send failures from observation failures without
  // exposing conversation text, prompts, URLs or message identifiers.
@@ -35,7 +41,7 @@ function classifyPage(raw,prior,operation={}){
   !operation.baselineKnown?"baseline-unavailable":!candidate?
    ((user?.id||null)===(operation.baselineUserId||null)?"no-new-user":"baseline-changed"):
   candidate.role!=="user"||candidate.id!==user?.id?"intervening-turn":
-  user.text!==expected?"text-mismatch":raw.draftText!==""?"composer-not-empty":"unconfirmed";
+  !renderedPromptMatches(user.text,expected)?"text-mismatch":raw.draftText!==""?"composer-not-empty":"unconfirmed";
  // Deliberately do not infer a failed send from an empty composer, a generic
  // network notice, or elapsed time. Need a scoped rejection of this submission.
  const failure=known&&operation.submitted===true&&operation.baselineKnown===true&&owned&&raw.submitRejected===true&&raw.pageId===operation.pageId&&((user?.id||null)===(operation.baselineUserId||null))&&busy===false;
@@ -111,13 +117,13 @@ function readComposerDraft(editor){
 }
 function attachmentEvidence(node){
  const id=node.getAttribute("data-testid")||"",label=node.getAttribute("aria-label")||"";
- if(/remove (?:attachment|file)/i.test(label)||/file-preview|upload-progress|attachment-(?:card|preview|item|chip)/i.test(id))return true;
+ if(node.getAttribute("data-attachment-id")!==null||/remove (?:attachment|file)/i.test(label)||/file-preview|upload-progress|attachment-(?:card|preview|item|chip)/i.test(id))return true;
  // An add-file button is a permanent composer control, not a selected file.
  // Never ignore an attachment preview, remove control, or unknown container.
  const button=node.tagName==="BUTTON"||node.getAttribute("role")==="button";
  if(button&&(/^(?:attachment-button|attachments-button|attachment-picker|attachment-picker-button|add-attachment|add-attachment-button|composer-attachment-button|composer-attachments-button)$/i.test(id)||
   /^(?:add attachments?|attach files?|add files?|add photos and files|upload files?)$/i.test(label))){
-  return Array.from(node.querySelectorAll("[data-testid*='file-preview'],[data-testid*='upload-progress'],[aria-label*='remove attachment' i],[aria-label*='remove file' i]")).some(composerVisible);
+  return Array.from(node.querySelectorAll("[data-attachment-id],[data-testid*='file-preview'],[data-testid*='upload-progress'],[aria-label*='remove attachment' i],[aria-label*='remove file' i]")).some(composerVisible);
  }
  return true;
 }
@@ -153,7 +159,10 @@ function readConversationTurns(document,identity){
   const body=Array.from(root.querySelectorAll("[data-message-author-role],[data-conversation-role]")).find(e=>composerVisible(e)&&role(e)===r)||root;
   const container=body.closest("[data-testid^='conversation-turn-']")||body.closest("article[data-turn]")||body.closest("section[data-turn]")||root;
   const id=body.getAttribute("data-message-id")||root.getAttribute("data-message-id")||body.closest("[data-message-id]")?.getAttribute("data-message-id")||container.getAttribute("data-message-id")||root.getAttribute("data-turn-id")||container.getAttribute("data-turn-id");
-  const content=r==="user"?Array.from(body.querySelectorAll("[data-message-content],.whitespace-pre-wrap,.user-message-bubble")).find(composerVisible)||body:body;
+  // Prefer semantic message content to a presentation-only whitespace
+  // class. The latter can also appear on labels or individual fragments.
+  const content=r==="user"?["[data-message-content]",".whitespace-pre-wrap",".user-message-bubble"]
+   .map(s=>Array.from(body.querySelectorAll(s)).filter(composerVisible)).find(nodes=>nodes.length===1)?.[0]||body:body;
   return {role:r,id,text:content.innerText??content.textContent??"",container,root};
  });
  const counts=new Map();
@@ -237,4 +246,4 @@ function readPage(document,env){
   // authorize retries. Explicit recovery evidence is a separate future adapter.
   serviceAvailable:false,submitRejected:false,navigationRejected:false,guardToken:env.guardToken};
 }
-if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction,readConversationTurns,createCompletionTracker,submissionCandidate};
+if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction,readConversationTurns,createCompletionTracker,submissionCandidate,renderedPromptMatches};
