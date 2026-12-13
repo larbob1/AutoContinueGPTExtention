@@ -12,6 +12,12 @@ function validatePreset(s) {
   if (typeof s.prompt!=="string" || !s.prompt.trim()) throw Error("Enter a starting prompt.");
   return {id:s.id||null,name,prompt:s.prompt};
 }
+function sameSettings(a,b){
+ return a===b||!!a&&!!b&&a.startingPrompt===b.startingPrompt&&a.repeatingPrompt===b.repeatingPrompt&&a.replaceDraft===b.replaceDraft;
+}
+function samePresets(a,b){
+ return a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((p,i)=>p.id===b[i]?.id&&p.name===b[i]?.name&&p.prompt===b[i]?.prompt);
+}
 function controls({ready=false,enabled=false,pending=false,dirty=false,selected=false,validPreset=false,validSettings=false}) {
   return {enable:ready&&!enabled&&!pending&&!dirty&&validSettings,stop:enabled,
     edit:ready&&!enabled&&!pending,savePreset:ready&&!enabled&&!pending&&validPreset,
@@ -64,7 +70,10 @@ function mountPanel({onAction,initial={}}) {
     $("count").title=Number.isInteger(data.progressMinutes)?data.progressMinutes+" minutes since last verified response or activation":"";
     $("count").style.color=data.progressOverdue?"#f0aaaa":"";
     root.querySelector(".panel").classList.toggle("running",data.enabled);
-    if(Array.isArray(data.log)) $("log").value=data.log.join("\n");
+    if(Array.isArray(data.log)){
+      const value=data.log.join("\n");
+      if($("log").value!==value)$("log").value=value;
+    }
   }
   function showPresets(){
     const picker=$("presets");picker.replaceChildren();
@@ -77,10 +86,12 @@ function mountPanel({onAction,initial={}}) {
   function loadSettings(){const s=data.settings;$("starter").value=s.startingPrompt;$("repeat").value=s.repeatingPrompt;$("replace").checked=s.replaceDraft;}
   function setState(patch){
     if(disposed)return;
-    const wasDirty=dirty();
+    const wasDirty=dirty(),presetsChanged=patch.presets&&!samePresets(data.presets,patch.presets),settingsChanged=patch.settings&&!sameSettings(data.settings,patch.settings);
     data={...data,...patch};
-    if(patch.presets)showPresets();
-    if(patch.settings&&!wasDirty)loadSettings();
+    // Ordinary poll updates must not recreate a select's options or move
+    // the caret in unchanged prompt fields while the user is interacting.
+    if(presetsChanged)showPresets();
+    if(settingsChanged&&!wasDirty)loadSettings();
     sync();
   }
   async function action(type,payload,apply){
@@ -108,6 +119,6 @@ function mountPanel({onAction,initial={}}) {
   loadSettings();showPresets();sync();
   return {host,setState,destroy(){disposed=true;closeEditor();host.remove()}};
 }
-return {mountPanel,validateSettings,validatePreset,controls,MARKUP};
+return {mountPanel,validateSettings,validatePreset,controls,sameSettings,samePresets,MARKUP};
 })();
 if(typeof module!=="undefined")module.exports=AutoContinuePanel;

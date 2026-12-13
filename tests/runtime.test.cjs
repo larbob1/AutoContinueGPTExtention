@@ -13,6 +13,12 @@ async function runTests(createRuntime){
  let f=fixture();await f.rt.tick();check("checkpoint precedes side effect",f.effects.length===1&&f.effects[0].phase==="verify");await f.rt.tick();check("no blind replay",f.effects.length===1);
  f=fixture();f.failWrite();await f.rt.tick();check("failed write blocks action",f.effects.length===0);await f.rt.tick();check("write failure recovers",f.effects.length===1);
  f=fixture();f.deny();await f.rt.tick();check("denied lease blocks action",f.effects.length===0);
+ check("definite non-execution on authorization denial rolls back",f.rec.checkpoint.state.phase==="idle");
+ f=fixture();f.auth(()=>{throw Error("authorization transport failed")});await f.rt.tick();
+ check("authorization exception cannot strand an unapplied send intent",f.effects.length===0&&f.rec.checkpoint.state.phase==="idle");
+ f.auth(null);await f.rt.tick();check("fresh authorization resumes after rollback",f.effects.length===1);
+ f=fixture();f.auth(()=>f.advance(6000));await f.rt.tick();
+ check("expired observation after authorization rolls back",f.effects.length===0&&f.rec.checkpoint.state.phase==="idle");
  f=fixture();f.after(()=>f.change({guardToken:"b"}));await f.rt.tick();check("stale observation blocks action",f.effects.length===0);check("unapplied action rolls back",f.rec.checkpoint.state.phase==="idle");
  f=fixture();f.after(()=>f.advance(6000));await f.rt.tick();check("lag invalidates action",f.effects.length===0);
  f=fixture();f.after(()=>f.change({usageLimited:true}));await f.rt.tick();check("late usage limit blocks action",f.effects.length===0);

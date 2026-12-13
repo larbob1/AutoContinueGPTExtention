@@ -3,7 +3,7 @@
 This is an unsigned development candidate, not a published or approved add-on.
 
 ## Build
-From the rewrite branch, run `python scripts/package_firefox.py`. The build creates a
+From main, run `python scripts/package_firefox.py`. The build creates a
 deterministic archive and SHA-256 checksum in dist/. Only the unmodified production
 manifest and its allowlisted scripts are packaged. CI publishes these as a temporary
 development artifact after Node regression and package checks pass. Browser test
@@ -14,8 +14,8 @@ Use [LIVE-VALIDATION.md](LIVE-VALIDATION.md) for the supervised acceptance recor
 - Freeze a candidate commit; require every reliability job and the strengthened
   endurance test to pass on the chosen candidate.
 - Run the two-hour offline test and a supervised live Firefox validation.
-  Changes to the dedicated endurance workflow or harness now trigger the 120-minute
-  offline gate; manual dispatch can still select 35 or 120 minutes. Respect
+  Production JavaScript, manifest, scripts, tests and endurance workflow changes
+  trigger the 120-minute offline gate; manual dispatch can select 35 or 120 minutes. Respect
   usage limits and manual Stop, and do not infer a rejected submission from silence.
 - Verify actual recovery evidence for failed sends and redirects, or explicitly
   document conservative holds. A completely frozen browser or storage backend

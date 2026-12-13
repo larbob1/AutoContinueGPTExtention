@@ -1,8 +1,14 @@
 "use strict";
-const {validateSettings,validatePreset,controls,MARKUP}=require("../panel.js");
+const {validateSettings,validatePreset,controls,sameSettings,samePresets,MARKUP}=require("../panel.js");
 function tests(validateSettings,validatePreset,controls,markup){
  const out=[];const check=(n,v)=>{if(!v)throw Error(n);out.push(n)};
  const valid={startingPrompt:"start",repeatingPrompt:"continue",replaceDraft:false};
+ check("identical fresh settings do not require a field rewrite",sameSettings(valid,{...valid}));
+ check("changed prompt requires refresh",!sameSettings(valid,{...valid,repeatingPrompt:"other"}));
+ const presets=[{id:"p",name:"Project",prompt:"start"}];
+ check("identical fresh presets do not require picker rebuilding",samePresets(presets,presets.map(p=>({...p}))));
+ check("changed preset content is recognized",!samePresets(presets,[{...presets[0],prompt:"other"}]));
+ check("removed preset is recognized",!samePresets(presets,[]));
  check("settings preserve multiline text",validateSettings({...valid,startingPrompt:"a\nb"}).startingPrompt==="a\nb");
  check("replacement explicit",validateSettings({...valid,replaceDraft:true}).replaceDraft===true);
  const rejects=(f,v)=>{try{f(v);return false}catch{return true}};

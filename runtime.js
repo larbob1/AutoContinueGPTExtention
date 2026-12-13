@@ -54,12 +54,20 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   Object.assign(next,prepareIntent(d.action,{prior,next,before,settings:record.settings,epoch:lease}));
   const committed=await store.checkpoint(id,lease,record.revision,next);
   if(!current(g))return;
-  const authorized=await store.authorize(id,lease,committed.revision);
-  if(!current(g))return;
-  if(!authorized){report("Lease changed ["+label+"]");return}
-  const latest=observe(prior),age=clock()-at;
-  if(!current(g))return;
+  // No DOM effect has occurred yet. If authorization or observation fails,
+  // try to restore the prior phase using the exact committed lease/revision.
+  // A Stop, newer checkpoint or replacement lease must win over rollback.
   const rollback=()=>store.checkpoint(id,lease,committed.revision,{...only(prior),stableKey:null,stableSince:null,stableAt:null});
+  const rollbackUnapplied=async()=>{if(current(g))try{await rollback()}catch{}};
+  let authorized;
+  try{authorized=await store.authorize(id,lease,committed.revision)}
+  catch(error){await rollbackUnapplied();throw error}
+  if(!current(g))return;
+  if(!authorized){await rollbackUnapplied();if(current(g))report("Lease changed ["+label+"]");return}
+  let latest,age;
+  try{latest=observe(prior);age=clock()-at}
+  catch(error){await rollbackUnapplied();throw error}
+  if(!current(g))return;
   const rejection=!latest?"missing observation":age<0||age>5000?"stale observation":
    grant&&(clock()<grant.issuedAt||clock()>=grant.expiresAt)?"expired action window":
    latest.usageLimited===true?"usage limit":latest.manualInteraction?"manual activity":

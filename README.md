@@ -1,6 +1,8 @@
 # AutoContinue: Firefox-only rewrite
 
-This branch is a clean development foundation, not a verified release. The previous implementation is retained on main and in Git history.
+The Firefox-only rewrite is now the development implementation on main. The previous implementation is retained in Git history. This is not a verified release.
+
+**Current behavior:** Desktop Firefox, automatic starter/repeat submission after verified readiness, no blanket inactivity pause, and local prompt settings. The DOM adapter recognizes alternate composer and conversation layouts. Live ChatGPT compatibility is not yet certified. The historical engineering notes below describe each change at the time it was made and may mention superseded implementations or tests. For the current candidate, use the main-branch CI results and release checklist.
 
 ## Contract
 - Desktop Firefox only; no Chromium or mobile compatibility layers.
@@ -258,3 +260,6 @@ A pending secondary monitor mutation previously prevented any later overdue eval
 
 ## Release-length endurance gate
 The latest inspected reliability run 49064788968 passed 13 of 14 jobs, including exact candidate installation, crash recovery, watchdog, and eight-tab stress; twenty-tab stress was pending. The enhanced 35-minute run 49062791323 was also pending. To execute the release-length test on the current production sources without a manual workflow dispatch, the narrow push trigger for the dedicated endurance workflow now defaults to 120 minutes. Manual dispatch retains both 35- and 120-minute options. This commit intentionally changes only CI configuration and documentation; no production behavior, host access, or timing policy changes. The two-hour test is not yet a passing result.
+
+## Runtime and UI audit follow-up
+Authorization denial or a failure before DOM execution now attempts a revision-checked rollback of the definitely unapplied intent. A newer revision, revoked lease or Stop remains authoritative; ambiguous executed effects are not rolled back. The panel no longer rebuilds unchanged preset options or rewrites unchanged settings and log text on each poll. CI and live validation remain required.
