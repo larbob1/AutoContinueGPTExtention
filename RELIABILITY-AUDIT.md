@@ -79,3 +79,7 @@ Stopped, closed and expired requests are rejected before touching scheduler stat
 
 ### Avoiding unnecessary scheduler cancellation writes
 Cancellation of absent or expired waiters is read-only, while actual removal remains serialized and durable. 11 new assertions passed. The cancellation fault fixture explicitly creates a waiter so it still exercises the intended write failure. Unsettled shared mutations remain unresolved.
+
+
+### Candidate packaging gate
+Added strict manifest and file allowlists, deterministic packaging, exact-content verification, checksum, and negative package tests. The unsigned development candidate is not release approval; Mozilla signing, data consent review, live tests and owner version/identity decisions remain outstanding.
