@@ -145,6 +145,7 @@ def start_firefox(options, directory):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--editor", choices=("textarea", "contenteditable", "alternate-textarea", "alternate-contenteditable"), default="textarea")
+    parser.add_argument("--idless", action="store_true")
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -161,7 +162,7 @@ def main():
             driver, log_path = start_firefox(options, Path(tmp))
             with driver:
                 driver.install_addon(str(archive), temporary=True)
-                driver.get(f"http://127.0.0.1:{server.server_port}/?editor={args.editor}")
+                driver.get(f"http://127.0.0.1:{server.server_port}/" + ("c/existing" if args.idless else "") + f"?editor={args.editor}" + ("&idless=1" if args.idless else ""))
                 wait = WebDriverWait(driver, 60)
                 def control(name):
                     return driver.find_element(By.ID, "autocontinue-firefox-panel").shadow_root.find_element(By.ID, name)
@@ -194,7 +195,7 @@ def main():
                 starter.send_keys("Offline starting prompt")
                 repeat = control("repeat")
                 repeat.clear()
-                repeat.send_keys("Offline repeat prompt")
+                repeat.send_keys("great lets continue" if args.idless else "Offline repeat prompt")
                 enabled_control("save-settings").click()
                 enabled_control("enable")
                 # A real user draft must remain intact, even while automation is armed.
@@ -238,8 +239,9 @@ def main():
                             draft: document.querySelector('#prompt-textarea')?.value ?? document.querySelector('#prompt-textarea')?.innerText};
                     """)), flush=True)
                     raise
-                assert driver.execute_script("return window.sent.slice(0,2)") == [
-                    "Offline starting prompt", "Offline repeat prompt"]
+                assert driver.execute_script("return window.sent.slice(0,2)") == (
+                    ["great lets continue", "great lets continue"] if args.idless else
+                    ["Offline starting prompt", "Offline repeat prompt"])
                 def verified_count(_):
                     label = control("count").text
                     words = label.split()

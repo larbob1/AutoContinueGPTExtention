@@ -111,8 +111,9 @@ function attachmentEvidence(node){
  return true;
 }
 // ChatGPT has used several different wrappers for conversation turns.
-// Preserve DOM order and stable server-visible identities; never invent IDs.
-function readConversationTurns(document){
+// Preserve DOM order. Missing or duplicate website IDs get document-local
+// DOM identities, not invented server IDs. They cannot survive a reload.
+function readConversationTurns(document,identity){
  const selectors=[
   "main [data-message-author-role]",
   "main [data-conversation-role='user'],main [data-conversation-role='assistant']",
@@ -128,20 +129,31 @@ function readConversationTurns(document){
   const key=e.getAttribute("data-chatgpt-search-unit-key")||"";
   return direct||(/:(user|assistant)$/.exec(key)?.[1]||null);
  };
- const set=new Set(found);
- const roots=found.filter(e=>{
+ // Tool/system/internal messages can appear between visible conversation
+ // turns. They are not user submissions or completed assistant replies.
+ const messages=found.filter(e=>["user","assistant"].includes(role(e)));
+ const set=new Set(messages);
+ const roots=messages.filter(e=>{
   for(let p=e.parentElement;p;p=p.parentElement)if(set.has(p)&&role(p)===role(e))return false;
   return true;
  });
- const turns=roots.map(root=>{
+ const entries=roots.map(root=>{
   const r=role(root);
   const body=Array.from(root.querySelectorAll("[data-message-author-role],[data-conversation-role]")).find(e=>composerVisible(e)&&role(e)===r)||root;
   const container=body.closest("[data-testid^='conversation-turn-']")||body.closest("article[data-turn]")||body.closest("section[data-turn]")||root;
   const id=body.getAttribute("data-message-id")||root.getAttribute("data-message-id")||body.closest("[data-message-id]")?.getAttribute("data-message-id")||container.getAttribute("data-message-id")||root.getAttribute("data-turn-id")||container.getAttribute("data-turn-id");
   const content=r==="user"?Array.from(body.querySelectorAll("[data-message-content],.whitespace-pre-wrap,.user-message-bubble")).find(composerVisible)||body:body;
-  return {role:r,id,text:content.innerText??content.textContent??"",container};
+  return {role:r,id,text:content.innerText??content.textContent??"",container,root};
  });
- return turns;
+ const counts=new Map();
+ for(const e of entries)if(e.id)counts.set(e.id,(counts.get(e.id)||0)+1);
+ return entries.map(({root,...e})=>{
+  if((!e.id||counts.get(e.id)>1)&&typeof identity==="function"){
+   const local=identity(root);
+   if(typeof local==="string"&&local)e.id="local-turn:"+local;
+  }
+  return e;
+ });
 }
 function readPage(document,env){
  const q=s=>Array.from(document.querySelectorAll(s));
@@ -156,7 +168,7 @@ function readPage(document,env){
  // generation. A composer replacement must not conceal that evidence.
  const stop=composerNodes(document,composerStopSelectors);
  const streaming=all(".result-streaming,[data-is-streaming='true'],[data-streaming='true'],[data-message-author-role='assistant'][aria-busy='true']");
- const observedTurns=readConversationTurns(document);
+ const observedTurns=readConversationTurns(document,env.identity);
  const turns=observedTurns.map(({role,id,text})=>({role,id,text}));
  const last=observedTurns.at(-1);
  const knownTurns=turns.every(t=>["user","assistant"].includes(t.role)&&typeof t.id==="string"&&t.id.length>0)&&new Set(turns.map(t=>t.id)).size===turns.length;

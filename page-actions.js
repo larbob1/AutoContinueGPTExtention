@@ -18,7 +18,8 @@ function createPageActions({read,classify,effects}){
   // Never restore draft ownership from a previous document.
   if(!manualInvalidated&&!op.submitted&&["verify","response"].includes(prior.phase)&&
      typeof prior.intentConversation==="string"&&prior.intentConversation===raw.conversationKey&&
-     typeof prior.intentUser==="string"&&prior.intentUser&&raw.turnsKnown===true){
+     typeof prior.intentUser==="string"&&prior.intentUser&&!prior.intentUser.startsWith("local-turn:")&&
+     typeof prior.intentAssistant==="string"&&!prior.intentAssistant.startsWith("local-turn:")&&raw.turnsKnown===true){
    const turns=raw.turns||[],i=turns.findIndex(t=>t.role==="user"&&t.id===prior.intentUser);
    const previous=turns[i+1],candidate=turns[i+2];
    const expected=prior.expectedKind==="start"?prior.startingPrompt:prior.repeatingPrompt;
@@ -72,7 +73,8 @@ function createPageActions({read,classify,effects}){
   const {raw,observed:o}=snapshot(ctx.prior);
   if(o.guardToken!==ctx.before.guardToken||!o.ownedDraft||!o.exactPrompt||
      o.newTurn!==false||!op.baselineKnown)throw Error("Submission evidence changed");
-  if(typeof raw.conversationKey!=="string"||!raw.conversationKey||!op.baselineUserId||!op.baselineAssistantId)return clear;
+  if(typeof raw.conversationKey!=="string"||!raw.conversationKey||!op.baselineUserId||!op.baselineAssistantId||
+     [op.baselineUserId,op.baselineAssistantId].some(id=>id.startsWith("local-turn:")))return clear;
   return {intentConversation:raw.conversationKey,intentUser:op.baselineUserId,intentAssistant:op.baselineAssistantId};
  }
  function execute(action,ctx){

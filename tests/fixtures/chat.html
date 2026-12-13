@@ -17,6 +17,7 @@ if(mode==="contenteditable"||mode==="alternate-contenteditable"){
  editor.setAttribute("aria-label","Prompt");old.replaceWith(editor);
 }
 const editor=document.querySelector("#prompt-textarea"),button=document.querySelector("button"),conversation=document.querySelector("#conversation");
+const idless=params.get("idless")==="1";
 const alternate=mode==="alternate-contenteditable"||mode==="alternate-textarea";
 if(alternate){
  editor.id="fixture-alternate-editor";editor.classList.add("fixture-alt-editor");
@@ -42,6 +43,10 @@ function turn(role,text,id){
  const body=document.createElement("div");
  if(alternate){wrap.dataset.turn=role;wrap.dataset.messageId=id;body.dataset.conversationRole=role}
  else{wrap.dataset.testid="conversation-turn-"+id;body.dataset.messageAuthorRole=role;body.dataset.messageId=id}
+ if(idless){
+  delete wrap.dataset.messageId;delete body.dataset.messageId;
+  // Missing website IDs must not prevent same-document continuation.
+ }
  body.textContent=text;body.style.whiteSpace="pre-wrap";
  wrap.append(body);conversation.append(wrap);return wrap;
 }
@@ -50,6 +55,10 @@ function completed(id){
  const copy=document.createElement("button");copy.type="button";if(alternate)copy.setAttribute("aria-label","Copy response");else copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
  busy=false;if(alternate){button.removeAttribute("data-testid");button.setAttribute("aria-label","Send prompt")}else button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();
  window.completedAt.push(Date.now());persist();
+}
+if(idless){
+ const internal=document.createElement("div");internal.dataset.messageAuthorRole="tool";internal.textContent="Synthetic internal message";conversation.append(internal);
+ turn("user","Existing question","existing-u");completed("existing-a");
 }
 if(saved){
  window.sent=saved.sent;n=window.sent.length;

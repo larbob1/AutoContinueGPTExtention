@@ -36,7 +36,7 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   // Persist only already-observed starter acceptance, never a speculative redirect.
   if(next.phase!=="response"){delete next.acceptedStarterConversation;delete next.acceptedStarterUser}
   if(d.action==="wait"){
-   if(next.phase==="response"&&["verify","response"].includes(prior.phase)&&prior.expectedKind==="start"&&before.accepted===true&&prior.acceptedStarterConversation==null&&typeof before.conversationKey==="string"&&before.conversationKey.startsWith("/c/")&&before.conversationKey.length>3&&!before.conversationKey.slice(3).includes("/")&&typeof before.latestUserId==="string"&&before.latestUserId){
+   if(next.phase==="response"&&["verify","response"].includes(prior.phase)&&prior.expectedKind==="start"&&before.accepted===true&&prior.acceptedStarterConversation==null&&typeof before.conversationKey==="string"&&before.conversationKey.startsWith("/c/")&&before.conversationKey.length>3&&!before.conversationKey.slice(3).includes("/")&&typeof before.latestUserId==="string"&&before.latestUserId&&!before.latestUserId.startsWith("local-turn:")){
     next.acceptedStarterConversation=before.conversationKey;next.acceptedStarterUser=before.latestUserId;
    }
    if(prior.phase==="response"&&next.phase==="idle"&&before.responseComplete===true&&before.accepted===true&&typeof before.latestAssistantId==="string"&&before.latestAssistantId)next.completedAssistantId=before.latestAssistantId;
