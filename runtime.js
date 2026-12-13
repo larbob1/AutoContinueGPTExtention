@@ -1,6 +1,6 @@
 "use strict";
 function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),clock=Date.now,onStatus=()=>{}}){
- let running=null,stopped=false,stopPending=false,stopWrite=null,stopAt=0,generation=0,epoch=null,blockedEpoch=null,first=true,status="Initializing",unapplied=null;
+ let running=null,stopped=false,stopPending=false,stopWrite=null,stopAt=0,generation=0,epoch=null,blockedEpoch=null,first=true,status="Initializing",unapplied=null,stage="idle";
  const report=s=>{status=s;try{onStatus(s)}catch{}};
  const current=g=>!stopped&&generation===g;
  const only=s=>Object.fromEntries(Object.entries(s).filter(([k])=>!["enabled","startingPrompt","repeatingPrompt","replaceDraft"].includes(k)));
@@ -22,8 +22,11 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
  }
  async function step(){
   if(stopped){if(stopPending&&clock()>=stopAt)await persistStop();return}
-  const g=generation,record=await store.read(id);
+  const g=generation;
+  stage="reading";
+  const record=await store.read(id);
   if(!current(g))return;
+  stage="working";
   if(!record.enabled){unapplied=null;epoch=null;first=true;report("Off");return}
   if(!record.epoch)throw Error("Missing lease");
   if(epoch!==record.epoch){unapplied=null;epoch=record.epoch;first=true}
@@ -108,11 +111,23 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   if(applied!==true)throw Error("Uncertain effect");
   if(current(g))report(d.reason||"Awaiting evidence");
  }
+ // Detach only a stalled initial state read, before any action preparation
+ // or checkpoint/authorization/DOM effect in this tick. The obsolete
+ // generation cannot act when its read eventually settles. The background
+ // retains its own queues; no pending write is cancelled or raced.
+ function repair(){
+  if(stopped||stopPending||!running||stage!=="reading")return false;
+  generation++;first=true;running=null;stage="idle";
+  return true;
+ }
  function tick(){
   if(running)return running;
-  running=step().then(()=>true).catch(()=>{if(!stopped)report("Runtime or storage error; retrying from durable state");return false}).finally(()=>{running=null});
-  return running;
+  const g=generation;
+  const job=step().then(()=>generation===g).catch(()=>{if(current(g))report("Runtime or storage error; retrying from durable state");return false}).finally(()=>{
+   if(running===job){running=null;stage="idle"}
+  });
+  running=job;return job;
  }
- return {tick,stop,resumeAfterArm,getStatus:()=>status};
+ return {tick,stop,resumeAfterArm,repair,getStatus:()=>status};
 }
 if(typeof module!=="undefined")module.exports={createRuntime};
