@@ -6,7 +6,17 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
  function state(){return {ready:!!record&&!!library&&!stopPending,enabled:stopPending||(!localStop&&record?.enabled===true),settings:record?.settings||{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},presets:library?.items||[],status,log:[...log]}}
  function draw(){if(!disposed)publish(state())}
  function bind(r){record=r;const e=r.enabled?r.epoch:null;if(e!==epoch||!adapter){epoch=e;adapter=makeAdapter()}draw();return r}
- const proxy={...store,async read(){const g=generation,r=await store.read(id);if(g!==generation)throw Error("Run changed");return bind(r)}};
+ const proxy={...store,
+  async read(){const g=generation,r=await store.read(id);if(g!==generation||disposed)throw Error("Run changed");return bind(r)},
+  async checkpoint(_id,lease,revision,value){
+   const g=generation,r=await store.checkpoint(id,lease,revision,value);
+   if(g!==generation||disposed||localStop)throw Error("Run changed");
+   if(!r?.enabled||r.epoch!==lease||r.revision!==revision+1)throw Error("Unconfirmed checkpoint");
+   // Keep health observations synchronized with acknowledged runtime state.
+   if(!record||record.epoch!==lease||r.revision<record.revision)throw Error("Stale checkpoint");
+   record=r;return r;
+  }
+ };
  const runtime=makeRuntime({id,store:proxy,observe:s=>adapter.observe(s),execute:(a,c)=>!disposed&&!localStop&&record?.enabled===true&&c.epoch===epoch?adapter.execute(a,c):false,prepareIntent:(a,c)=>adapter.prepareIntent(a,c),onStatus:report});
  async function refresh(){const g=generation;const [r,l]=await Promise.all([store.read(id),store.listPresets()]);if(g!==generation||disposed)return;library=l;bind(r)}
  function tick(){

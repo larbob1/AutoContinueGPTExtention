@@ -9,11 +9,11 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
  async function inspect(tab){
    if(!Number.isInteger(tab.id)||typeof tab.url!=="string")return;
    try{
-    const record=await bridge.handle({type:"read"},{tab,frameId:0,url:tab.url});
+    const record=await deadline(()=>bridge.handle({type:"read"},{tab,frameId:0,url:tab.url}));
     if(!record?.enabled){await api.storage.session.remove(prefix+tab.id);return}
     const progress=record.progress;
     if(!progress||progress.epoch!==record.epoch||!Number.isFinite(progress.lastProgressAt))return;
-    const key=prefix+tab.id,prior=(await api.storage.session.get(key))[key],now=clock();
+    const key=prefix+tab.id,prior=(await deadline(()=>api.storage.session.get(key)))[key],now=clock();
     // Monitoring is independent of the content loop. The controller provides
     // a fresh, restricted health observation only when it can respond.
     let health=null;
@@ -39,7 +39,7 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
    }catch{report("Watchdog scan failed for tab",tab.id)}
  }
  async function scan(){
-  const tabs=await api.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]});
+  const tabs=await deadline(()=>api.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]}));
   // Bounded batches keep a slow receiver from blocking all other tabs.
   for(let i=0;i<tabs.length;i+=8)await Promise.allSettled(tabs.slice(i,i+8).map(inspect));
  }
