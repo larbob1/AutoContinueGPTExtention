@@ -34,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(FIXTURE)
 
 
-def build_fixture_extension(directory, navigation_origin=None):
+def build_fixture_extension(directory, navigation_origin=None, watchdog_origin=None):
     manifest = json.loads((ROOT / "manifest.json").read_text())
     names = set(manifest["background"]["scripts"])
     for item in manifest["content_scripts"]:
@@ -63,6 +63,39 @@ def build_fixture_extension(directory, navigation_origin=None):
             raise AssertionError("Navigation origin guard changed")
         source = source.replace(original, json.dumps([navigation_origin]) + ".includes(window.location.origin)")
         action_file.write_text(source)
+    if watchdog_origin is not None:
+        if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", watchdog_origin):
+            raise ValueError("Watchdog test origin must be loopback")
+        supervisor = build / "progress-supervisor.js"
+        source = supervisor.read_text()
+        original = '["https://chatgpt.com/*","https://chat.openai.com/*"]'
+        if source.count(original) != 1:
+            raise AssertionError("Watchdog origin filter changed")
+        supervisor.write_text(source.replace(original, json.dumps([watchdog_origin + "/*"])))
+        # Fixture-only read-only probe. It reports monitor metadata, never
+        # settings, prompt text, or authority to act on a conversation.
+        probe = """
+browser.runtime.onMessage.addListener((message,sender)=>{
+ if(message?.channel!=="offline-watchdog-probe")return undefined;
+ if(sender.frameId!==0||!sender.tab?.url?.startsWith(ORIGIN+"/")||!sender.url?.startsWith(ORIGIN+"/"))return undefined;
+ const key="autocontinue:watch:v1:"+sender.tab.id;
+ return browser.storage.session.get(key).then(values=>{
+  const state=values[key];
+  return state?{sequence:state.lastSequence,lastClock:state.lastClock,critical:state.criticalRecorded}:null;
+ });
+});
+"""
+        (build / "fixture-watchdog-background.js").write_text(probe.replace("ORIGIN", json.dumps(watchdog_origin)))
+        (build / "fixture-watchdog-content.js").write_text("""
+setInterval(async()=>{
+ try{
+  const state=await browser.runtime.sendMessage({channel:"offline-watchdog-probe"});
+  document.documentElement.setAttribute("data-offline-watchdog",JSON.stringify(state));
+ }catch{}
+},1000);
+""")
+        manifest["background"]["scripts"].append("fixture-watchdog-background.js")
+        manifest["content_scripts"][0]["js"].append("fixture-watchdog-content.js")
     (build / "manifest.json").write_text(json.dumps(manifest))
     archive = directory / "fixture.xpi"
     with zipfile.ZipFile(archive, "w") as out:
