@@ -1,6 +1,6 @@
 "use strict";
 function createContentController({store,makeRuntime,makeAdapter,publish,clock=Date.now}){
- let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0,heartbeatAt=null,tickStartedAt=null;
+ let record=null,library=null,adapter=null,epoch=null,localStop=false,stopPending=false,uiBusy=false,tickPromise=null,disposed=false,status="Initializing",log=[],generation=0,heartbeatAt=null,tickStartedAt=null,renderFailed=false;
  const id="current-tab";
  function report(s){if(s!==status){status=s;log.push(new Date(clock()).toISOString()+" "+s);if(log.length>100)log.shift()}draw()}
  function progressView(){
@@ -10,7 +10,15 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   return {count:v.sequence,progressOverdue:elapsed>=1800000,progressMinutes:Math.floor(elapsed/60000)};
  }
  function state(){return {...progressView(),ready:!!record&&!!library&&!stopPending,enabled:stopPending||(!localStop&&record?.enabled===true),settings:record?.settings||{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},presets:library?.items||[],status,log:[...log]}}
- function draw(){if(!disposed)publish(state())}
+ // The panel is a view, not an automation or Stop authority. A rendering
+ // failure cannot interrupt the local stop latch or durable state writes.
+ function draw(){
+  if(disposed)return;
+  try{publish(state());renderFailed=false}
+  catch{
+   if(!renderFailed){renderFailed=true;try{console.warn("AutoContinue: panel rendering failed; controller state retained")}catch{}}
+  }
+ }
  function bind(r){record=r;const e=r.enabled?r.epoch:null;if(e!==epoch||!adapter){epoch=e;heartbeatAt=null;adapter=makeAdapter()}draw();return r}
  const proxy={...store,
   async read(){const g=generation,r=await store.read(id);if(g!==generation||disposed)throw Error("Run changed");return bind(r)},
@@ -53,19 +61,22 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
  async function action(type,payload={}){
   if(disposed)return {ok:false,error:"Controller unavailable"};
   if(type==="stop"){
-   generation++;localStop=true;stopPending=true;draw();
+   const g=++generation;localStop=true;stopPending=true;draw();
    const ok=await runtime.stop();
+   if(g!==generation||disposed)return {ok:false,error:"Stop confirmation superseded"};
    if(!ok){report("Stopped locally; saving stop will retry");return {ok:false,error:"Stopped locally; persistence pending"}}
-   try{const r=await store.read(id);if(r.enabled)throw Error("Stop not confirmed");stopPending=false;bind(r);report("Off");return {ok:true,state:state(),message:"Stopped."}}
+   try{const r=await store.read(id);if(g!==generation||disposed||r.enabled)throw Error("Stop not confirmed");stopPending=false;bind(r);report("Off");return {ok:true,state:state(),message:"Stopped."}}
    catch{return {ok:false,error:"Stopped locally; awaiting confirmation"}}
   }
   if(uiBusy||stopPending)return {ok:false,error:"State operation in progress"};
   uiBusy=true;const g=generation;
+  function stillCurrent(){if(g!==generation||disposed)throw Error("Action cancelled")}
   try{
    if(tickPromise)await tickPromise;
-   if(g!==generation||disposed)throw Error("Action cancelled");
+   stillCurrent();
    await refresh();
-   if(g!==generation||disposed||!record)throw Error("State unavailable");
+   stillCurrent();
+   if(!record)throw Error("State unavailable");
    if(record.enabled)throw Error("Stop before editing or enabling");
    if(!library)throw Error("Saved prompt library unavailable");
    let preset;
@@ -78,18 +89,17 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
     report("Enabled; checking readiness");
    }else{
     if(record.enabled)throw Error("Stop before editing");
-    if(type==="save-settings")bind(await store.saveSettings(id,record.revision,payload));
-    else if(type==="clear-settings"){
-     const cleared=await store.clearSettings(id,record.revision);
-     if(g!==generation||disposed)throw Error("Action cancelled");
-     bind(cleared);
+    if(type==="save-settings"||type==="clear-settings"){
+     const next=type==="save-settings"?await store.saveSettings(id,record.revision,payload):await store.clearSettings(id,record.revision);
+     stillCurrent();bind(next);
+    }else if(type==="save-preset"||type==="delete-preset"){
+     const next=type==="save-preset"?await store.savePreset(library.revision,payload):await store.deletePreset(library.revision,payload.id);
+     stillCurrent();library=next;if(type==="save-preset")preset=next.preset;
     }
-    else if(type==="save-preset"){library=await store.savePreset(library.revision,payload);preset=library.preset}
-    else if(type==="delete-preset")library=await store.deletePreset(library.revision,payload.id);
     else throw Error("Unsupported action");
    }
    draw();return {ok:true,state:state(),preset,message:type==="enable"?"Enabled.":type==="clear-settings"?"Chat settings cleared. Saved prompts preserved.":"Saved."};
-  }catch{report("Action not confirmed; rechecking state");return {ok:false,error:"Action not confirmed. Check state before retrying."}}
+  }catch{if(g===generation&&!disposed)report("Action not confirmed; rechecking state");return {ok:false,error:"Action not confirmed. Check state before retrying."}}
   finally{uiBusy=false}
  }
  function invalidate(){
