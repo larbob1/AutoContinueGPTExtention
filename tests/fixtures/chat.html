@@ -10,7 +10,7 @@
   </form>
 </main>
 <script>
-const params=new URLSearchParams(location.search),mode=params.get("editor"),faults=params.get("faults")==="1";
+const params=new URLSearchParams(location.search),mode=params.get("editor"),faults=params.get("faults")==="1",reloadTest=params.get("reload")==="1"||location.pathname==="/c/reload-fixture";
 if(mode==="contenteditable"){
  const old=document.querySelector("#prompt-textarea"),editor=document.createElement("div");
  editor.id=old.id;editor.contentEditable="true";editor.setAttribute("role","textbox");
@@ -22,11 +22,30 @@ const clearDraft=()=>{if(editor.tagName==="TEXTAREA")editor.value="";else editor
 let n=0,busy=false;
 window.fixtureDocumentId=crypto.randomUUID();
 window.sent=[];
+const reloadKey="offline-reload-fixture-v1";
+let saved=reloadTest&&location.pathname==="/c/reload-fixture"?JSON.parse(sessionStorage.getItem(reloadKey)||"null"):null;
+function persist(){if(reloadTest)sessionStorage.setItem(reloadKey,JSON.stringify({sent:window.sent,turns:[...conversation.querySelectorAll("[data-message-author-role]")].map(e=>({role:e.dataset.messageAuthorRole,id:e.dataset.messageId,text:e.textContent})),busy}));}
 editor.addEventListener("input",()=>{button.disabled=busy||!draft()});
 function turn(role,text,id){
  const wrap=document.createElement("article");wrap.dataset.testid="conversation-turn-"+id;
  const body=document.createElement("div");body.dataset.messageAuthorRole=role;body.dataset.messageId=id;body.textContent=text;body.style.whiteSpace="pre-wrap";
  wrap.append(body);conversation.append(wrap);return wrap;
+}
+function completed(id){
+ const a=turn("assistant","Synthetic completed response "+n,id);
+ const copy=document.createElement("button");copy.type="button";copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
+ busy=false;button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();persist();
+}
+if(saved){
+ window.sent=saved.sent;n=window.sent.length;
+ for(const t of saved.turns){
+  const wrap=turn(t.role,t.text,t.id);
+  if(t.role==="assistant"){const copy=document.createElement("button");copy.type="button";copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";wrap.append(copy)}
+ }
+ if(saved.busy){
+  busy=true;button.dataset.testid="stop-button";button.textContent="Stop";button.disabled=false;
+  setTimeout(()=>completed(window.fixtureDocumentId+":restored-a"+n),2500);
+ }
 }
 button.addEventListener("click",()=>{
  if(busy||!draft())return;
@@ -35,12 +54,11 @@ button.addEventListener("click",()=>{
  button.dataset.testid="stop-button";button.textContent="Stop";button.disabled=false;
  const relocated=faults&&n===1;
  if(relocated)document.querySelector("main").append(button);
- if(location.pathname==="/")history.replaceState({},"","/c/fixture");
+ if(location.pathname==="/")history.replaceState({},"",reloadTest?"/c/reload-fixture":"/c/fixture");
+ persist();
  setTimeout(()=>{
-  const a=turn("assistant","Synthetic completed response "+n,window.fixtureDocumentId+":a"+n);
-  const copy=document.createElement("button");copy.type="button";copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
-  busy=false;button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();
+  completed(window.fixtureDocumentId+":a"+n);
   if(relocated)document.querySelector("form").append(button);
- },relocated?12000:400);
+ },relocated?12000:reloadTest&&n===2?20000:400);
 });
 </script>
