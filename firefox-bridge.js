@@ -3,9 +3,8 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
  const key="autocontinue-tab-identity-v1",prefix="autocontinue-live-lease-v1:";
  const claims=new Map(),blocked=new Set(),stopVersions=new Map(),pendingStops=new Map(),pendingCommands=new Map();
  const closedTabs=new Set(),pendingRemovals=new Map(),pendingCancels=new Map();
- let identityQueue=Promise.resolve(),libraryQueue=Promise.resolve();
+ let libraryQueue=Promise.resolve();
  const tabQueues=new Map();
- const serialIdentity=fn=>{const p=identityQueue.then(fn);identityQueue=p.catch(()=>{});return p};
  function serial(tab,fn){
   const job=(tabQueues.get(tab)||Promise.resolve()).then(fn),tail=job.catch(()=>{});
   tabQueues.set(tab,tail);
@@ -35,15 +34,21 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
   if(!allowed(sender.url)||!allowed(sender.tab.url))fail("SENDER_ORIGIN");
   return tabId;
  }
- async function identity(sender){
+ async function identity(sender,admit){
   const tabId=senderTab(sender);
   let id=await checked("TAB_ID_READ",()=>readDeadline(()=>api.sessions.getTabValue(tabId,key)));
   let token=valid(id)?await checked("LIVE_LEASE_READ",()=>live(id)):null;
+  admit();
+  // Claim ownership atomically in this background instance, before the
+  // asynchronous identity write. No await separates the check and claim.
+  // The tab lane retains uncertain mutations; unrelated tabs need not wait.
   if(!valid(id)||(claims.has(id)&&claims.get(id)!==tabId)||(token&&token.tabId!==tabId)){
-   id=makeId();if(!valid(id))throw Error("Invalid generated identity");
+   id=makeId();if(!valid(id)||claims.has(id))throw Error("Invalid or conflicting generated identity");
+   claims.set(id,tabId);
+   // Retain the claim even on rejection: the write may have taken effect.
    await checked("TAB_ID_WRITE",()=>api.sessions.setTabValue(tabId,key,id));
-  }
-  claims.set(id,tabId);return {id,tabId};
+  }else claims.set(id,tabId);
+  return {id,tabId};
  }
  async function safeRead(id,tabId){
   const record=await checked("LOCAL_STATE_READ",()=>store.read(id));
@@ -87,11 +92,10 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
    fresh();
    if(closedTabs.has(tab)&&message.type!=="stop")fail("TAB_CLOSED");
    if(guarded&&!current())throw Error("Stop superseded action");
-   const {id,tabId}=await serialIdentity(()=>{
+   const {id,tabId}=await identity(sender,()=>{
     fresh();
     if(closedTabs.has(tab)&&message.type!=="stop")fail("TAB_CLOSED");
     if(guarded&&!current())throw Error("Stop superseded action");
-    return identity(sender);
    });
    fresh();
    if(closedTabs.has(tab)&&message.type!=="stop")fail("TAB_CLOSED");
@@ -106,8 +110,8 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
     if(pendingStops.get(tab)===ticket)pendingStops.delete(tab);
     return stopped;
    }
-   // Keep sender and identity admission serialized, but do not hold the
-   // run queue while awaiting unrelated preset storage.
+   // Keep each tab's sender and identity admission ordered, but do not
+   // hold its run queue while awaiting unrelated preset storage.
    if(libraryCommand)return null;
    const record=await safeRead(id,tabId);
    fresh();

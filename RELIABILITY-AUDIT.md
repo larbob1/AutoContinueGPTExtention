@@ -43,3 +43,7 @@ Confirmed durable revocation is no longer delayed by optional scheduler cancella
 
 ### Pending scheduler acquisition isolation
 The per-tab command lane is released while the shared scheduler owns a pending reservation mutation. Same-tab durable Stop and close can proceed; late reservation results are revalidated against current authority before being returned. 12 integrated checks passed. The shared scheduler is not force-unlocked and global scheduler mutation failure remains a blocker to further submissions.
+
+
+### Identity write isolation
+Identity admission now uses a synchronous check-and-claim before asynchronous per-tab persistence, preserving duplicate exclusion without a global identity write lock. 10 integrated assertions passed; real browser validation is pending. Globally blocked browser APIs and background loss during uncertain writes remain open risks.
