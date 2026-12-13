@@ -11,7 +11,7 @@ from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.support.ui import WebDriverWait
-from firefox_smoke import Handler, build_fixture_extension
+from firefox_smoke import Handler, build_fixture_extension, panel_snapshot
 
 
 def main():
@@ -73,11 +73,9 @@ def main():
                     wait.until(lambda _: not control("stop").is_enabled())
                     print(f"{args.phase} reload passed: durable evidence, verified completion, resumed continuation.", flush=True)
                 except Exception:
-                    print("Reload diagnostic:", json.dumps(js("""
-                        const root = document.getElementById('autocontinue-firefox-panel')?.shadowRoot;
-                        return {sent:window.sent,status:root?.getElementById('status')?.textContent,
-                            count:root?.getElementById('count')?.textContent,log:root?.getElementById('log')?.value};
-                    """)), flush=True)
+                    diagnostic = panel_snapshot(driver)
+                    diagnostic["sent"] = js("return window.sent")
+                    print("Reload diagnostic:", json.dumps(diagnostic), flush=True)
                     raise
     finally:
         server.shutdown()
