@@ -12,7 +12,18 @@ function classifyPage(raw,prior,operation={}){
  const expected=prior.expectedKind==="start"?prior.startingPrompt:prior.repeatingPrompt;
  const exact=typeof expected==="string"&&expected.length>0&&raw.draftText===expected;
  const owned=operation.pageId===raw.pageId&&operation.composerKey===raw.composerKey&&operation.owned===true&&exact;
- const matching=known&&operation.submitted===true&&operation.baselineKnown===true&&!!user&&user.id!==operation.baselineUserId&&user.text===expected&&operation.pageId===raw.pageId;
+ // Match the first user turn directly after the captured baseline, not
+ // merely the newest turn whose text happens to equal the expected prompt.
+ let candidate=null;
+ if(known&&operation.baselineKnown===true){
+  if(operation.baselineUserId==null&&operation.baselineAssistantId==null){
+   candidate=turns[0];
+  }else if(operation.baselineUserId&&operation.baselineAssistantId){
+   const i=turns.findIndex(t=>t.role==="user"&&t.id===operation.baselineUserId);
+   if(i>=0&&turns[i+1]?.role==="assistant"&&turns[i+1].id===operation.baselineAssistantId)candidate=turns[i+2];
+  }
+ }
+ const matching=known&&operation.submitted===true&&!!user&&candidate?.role==="user"&&candidate.id===user.id&&user.id!==operation.baselineUserId&&user.text===expected&&operation.pageId===raw.pageId;
  const accepted=matching&&raw.draftText==="";
  // Deliberately do not infer a failed send from an empty composer, a generic
  // network notice, or elapsed time. Need a scoped rejection of this submission.
