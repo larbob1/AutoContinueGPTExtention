@@ -18,12 +18,19 @@
   let candidate=null;
   try{
    const store=createStateTransport({send:m=>browser.runtime.sendMessage(m)});
-   candidate=AutoContinuePanel.mountPanel({onAction:(type,payload)=>controller?controller.action(type,payload):Promise.resolve({ok:false,error:"Controller initializing"})});
+   let preference=null;
+   candidate=AutoContinuePanel.mountPanel({onAction:(type,payload)=>controller?controller.action(type,payload):Promise.resolve({ok:false,error:"Controller initializing"}),
+    onCollapse:value=>preference?.save(value)});
+   if(browser.storage?.local&&typeof AutoContinuePanel.createCollapsePreference==="function"){
+    preference=AutoContinuePanel.createCollapsePreference({storage:browser.storage.local,onChange:value=>candidate.setCollapsed(value),
+     report:message=>console.warn("AutoContinue:",message)});
+   }
    const next=createContentController({store,makeRuntime:o=>createRuntime({...o,decide}),
     makeAdapter:()=>createPageActions({read,classify:classifyPage,effects:createDomEffects({document,window,read,inputScope})}),
     publish:s=>candidate.setState(s)});
    document.body.append(candidate.host);
    panel=candidate;controller=next;startupWarned=false;
+   void preference?.load();
    return true;
   }catch{
    try{candidate?.destroy()}catch{}
