@@ -26,6 +26,8 @@ jobs:
           python-version: '3.12'
       - run: firefox --version && geckodriver --version
       - run: python -m pip install selenium==4.27.1
+      # Pushes to the narrowly scoped endurance paths run the release-length gate.
+      # Manual dispatch still permits either duration.
       - run: python tests/firefox_endurance.py --minutes "$ENDURANCE_MINUTES"
         env:
-          ENDURANCE_MINUTES: ${{ inputs.minutes || '35' }}
+          ENDURANCE_MINUTES: ${{ inputs.minutes || '120' }}

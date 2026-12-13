@@ -13,7 +13,9 @@ results are separate gates; a packaging artifact is not evidence of live compati
 Use [LIVE-VALIDATION.md](LIVE-VALIDATION.md) for the supervised acceptance record. The package CI gate now also temporarily installs and uninstalls the exact unsigned production candidate in disposable Firefox, checks its ID and checksum, and verifies no injection on the unrelated loopback origin.
 - Freeze a candidate commit; require every reliability job and the strengthened
   endurance test to pass on the chosen candidate.
-- Run the two-hour offline test and a supervised live Firefox validation. Respect
+- Run the two-hour offline test and a supervised live Firefox validation.
+  Changes to the dedicated endurance workflow or harness now trigger the 120-minute
+  offline gate; manual dispatch can still select 35 or 120 minutes. Respect
   usage limits and manual Stop, and do not infer a rejected submission from silence.
 - Verify actual recovery evidence for failed sends and redirects, or explicitly
   document conservative holds. A completely frozen browser or storage backend

@@ -95,3 +95,7 @@ Source-reviewed all fourteen production scripts and documented local settings, i
 
 ### Overdue detection while a secondary monitor write is quarantined
 Critical detection can now use bounded authoritative progress without competing secondary writes or advisory wakes. 10 new assertions passed. Repeated diagnostics are possible until the original mutation settles; inaccessible authoritative state remains a blocker.
+
+
+### Release-length endurance execution
+Changed the dedicated offline endurance workflow's push fallback from 35 to 120 minutes, preserving its existing narrow path filters and selectable manual durations. No production changes. The preceding enhanced 35-minute test and new 120-minute test require completed CI results before certification.
