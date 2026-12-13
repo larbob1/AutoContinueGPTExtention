@@ -35,6 +35,14 @@ function createPageActions({read,classify,effects}){
      raw.turns?.[0]?.role==="user"&&raw.turns[0].text===prior.startingPrompt&&prior.expectedKind==="start"){
    evidence={...op,pageId:raw.pageId,composerKey:raw.composerKey};
   }
+  // A confirmed starter may survive a subsequent reload in the exact same
+  // conversation. It cannot be inferred from matching text in a new chat.
+  const pinned=prior.phase==="response"&&prior.expectedKind==="start"&&typeof prior.acceptedStarterConversation==="string"&&typeof prior.acceptedStarterUser==="string";
+  if(pinned){
+   if(prior.acceptedStarterConversation===raw.conversationKey&&raw.turnsKnown===true&&raw.turns?.[0]?.role==="user"&&raw.turns[0].id===prior.acceptedStarterUser){
+    evidence={pageId:raw.pageId,composerKey:raw.composerKey,documentId:raw.documentId,baselineKnown:true,baselineUserId:null,baselineAssistantId:null,submitted:true,owned:false,confirmedUserId:prior.acceptedStarterUser};
+   }else evidence={};
+  }
   const observed=classify({...raw,guardToken:identity+":"+revision},prior,evidence);
   // Once user activity has interrupted an operation, only previously verified
   // acceptance may survive, and only for the same user turn and document.

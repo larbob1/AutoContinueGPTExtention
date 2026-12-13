@@ -31,7 +31,12 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   const before=observe(prior),at=clock();
   if(!before||typeof before.guardToken!=="string"||!before.guardToken){report("Waiting for browser evidence");return}
   const d=decide(prior,before,at),next=only(d.state),lease=epoch;
+  // Persist only already-observed starter acceptance, never a speculative redirect.
+  if(next.phase!=="response"){delete next.acceptedStarterConversation;delete next.acceptedStarterUser}
   if(d.action==="wait"){
+   if(next.phase==="response"&&["verify","response"].includes(prior.phase)&&prior.expectedKind==="start"&&before.accepted===true&&prior.acceptedStarterConversation==null&&typeof before.conversationKey==="string"&&before.conversationKey.startsWith("/c/")&&before.conversationKey.length>3&&!before.conversationKey.slice(3).includes("/")&&typeof before.latestUserId==="string"&&before.latestUserId){
+    next.acceptedStarterConversation=before.conversationKey;next.acceptedStarterUser=before.latestUserId;
+   }
    if(prior.phase==="response"&&next.phase==="idle"&&before.responseComplete===true&&before.accepted===true&&typeof before.latestAssistantId==="string"&&before.latestAssistantId)next.completedAssistantId=before.latestAssistantId;
    if(canonical(saved)!==canonical(next))await store.checkpoint(id,lease,record.revision,next);
    if(current(g))report(d.reason||"Waiting");return;

@@ -29,7 +29,7 @@ function classifyPage(raw,prior,operation={}){
  // network notice, or elapsed time. Need a scoped rejection of this submission.
  const failure=known&&operation.submitted===true&&operation.baselineKnown===true&&owned&&raw.submitRejected===true&&raw.pageId===operation.pageId&&((user?.id||null)===(operation.baselineUserId||null))&&busy===false;
  const ready=supported&&authenticated&&online&&raw.pageLoaded===true&&raw.composerKnown===true&&known&&!raw.error&&raw.usageLimited===false;
- return {online,supported,authenticated,pageId:raw.pageId,composerKey:raw.composerKey,
+ return {online,supported,authenticated,pageId:raw.pageId,conversationKey:raw.conversationKey,composerKey:raw.composerKey,
   ready,readyKey:blank?"blank":finished?last.id:null,busy,blank,responseComplete:!!finished,
   draft:typeof raw.draftText==="string"&&raw.draftText.length>0,ownedDraft:owned,exactPrompt:exact,sendReady:raw.sendEnabled===true,
   accepted:!!accepted,definiteSendFailure:!!failure,sameUnsentDraft:!!failure,newTurn:known&&operation.baselineKnown===true&&((user?.id||null)!==(operation.baselineUserId||null)),

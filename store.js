@@ -26,7 +26,7 @@ function createStore({storage,makeId,clock=Date.now}){
   }
   const expect=(old,rev)=>{if(old.revision!==rev)throw Error("Stale state; refresh before retry")};
   const lease=(old,epoch)=>old.enabled&&typeof epoch==="string"&&old.epoch===epoch;
-  const textFields=["phase","stableKey","expectedKind","operationPage","recoveryPage","intentConversation","intentUser","intentAssistant"];
+  const textFields=["phase","stableKey","expectedKind","operationPage","recoveryPage","intentConversation","intentUser","intentAssistant","acceptedStarterConversation","acceptedStarterUser"];
   const numberFields=["stableSince","stableAt","attempts","deadline","retryAt","cooldownUntil","recoveryAttempts"];
   function checkpoint(raw){
     if(!raw||!["idle","prepare","verify","response","recover"].includes(raw.phase))throw Error("Invalid checkpoint phase");
@@ -39,6 +39,8 @@ function createStore({storage,makeId,clock=Date.now}){
     }
     const ids=["intentConversation","intentUser","intentAssistant"];
     if(ids.some(k=>clean[k]!=null)&&(!ids.every(k=>typeof clean[k]==="string"&&clean[k].length>0)||!/^\/c\/[^/]+$/.test(clean.intentConversation)))throw Error("Invalid submission evidence");
+    const accepted=["acceptedStarterConversation","acceptedStarterUser"];
+    if(accepted.some(k=>clean[k]!=null)&&(!accepted.every(k=>typeof clean[k]==="string"&&clean[k].length>0)||!clean.acceptedStarterConversation.startsWith("/c/")||clean.acceptedStarterConversation.length<=3||clean.acceptedStarterConversation.slice(3).includes("/")||clean.phase!=="response"||clean.expectedKind!=="start"))throw Error("Invalid accepted starter evidence");
     if(Object.hasOwn(raw,"serviceHold")){if(typeof raw.serviceHold!=="boolean")throw Error("Invalid service hold");clean.serviceHold=raw.serviceHold}
     if(["prepare","verify","response"].includes(clean.phase)&&(!Number.isFinite(clean.deadline)||clean.deadline<=0))throw Error("Missing operation deadline");
     if(["prepare","verify"].includes(clean.phase)&&(!["start","repeat"].includes(clean.expectedKind)||!clean.operationPage))throw Error("Missing operation identity");
@@ -57,6 +59,11 @@ function createStore({storage,makeId,clock=Date.now}){
     arm:(id,revision)=>serial(async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Already enabled");settings(old.settings);const epoch=makeId();if(typeof epoch!=="string"||!epoch||epoch===old.epoch)throw Error("Invalid new lease");return save(id,old,{enabled:true,epoch,checkpoint:null,progress:{epoch,startedAt:clock(),lastProgressAt:clock(),sequence:0,lastAssistantId:null}})}),
     stop:id=>serial(async()=>{const old=await tab(id);return save(id,old,{enabled:false,epoch:null,checkpoint:null,progress:null})}),
     checkpoint:(id,epoch,revision,value)=>serial(async()=>{const old=await tab(id);if(!lease(old,epoch))throw Error("Run stopped or replaced");expect(old,revision);const clean=checkpoint(value),at=clock();
+      if(clean.acceptedStarterConversation!=null){
+        const previous=old.checkpoint?.state;
+        if(!previous||!["verify","response"].includes(previous.phase)||previous.expectedKind!=="start"||
+           (previous.acceptedStarterConversation!=null&&(previous.acceptedStarterConversation!==clean.acceptedStarterConversation||previous.acceptedStarterUser!==clean.acceptedStarterUser)))throw Error("Unexpected accepted starter evidence");
+      }
       let progress=old.progress;
       if(progress?.epoch!==epoch)progress={epoch,startedAt:at,lastProgressAt:at,sequence:0,lastAssistantId:null};
       const completion=value.completedAssistantId;
