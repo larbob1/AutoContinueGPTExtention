@@ -81,6 +81,18 @@ jobs:
       - run: firefox --version && geckodriver --version
       - run: python -m pip install selenium==4.27.1
       - run: python tests/firefox_repeat_reload.py
+  firefox-starter-reload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    needs: regression
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: firefox --version && geckodriver --version
+      - run: python -m pip install selenium==4.27.1
+      - run: python tests/firefox_repeat_reload.py --phase starter
   firefox-watchdog:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

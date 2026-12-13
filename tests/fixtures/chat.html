@@ -10,7 +10,7 @@
   </form>
 </main>
 <script>
-const params=new URLSearchParams(location.search),mode=params.get("editor"),faults=params.get("faults")==="1",reloadTest=params.get("reload")==="1"||location.pathname==="/c/reload-fixture";
+const params=new URLSearchParams(location.search),mode=params.get("editor"),faults=params.get("faults")==="1",reloadTest=params.get("reload")==="1"||params.get("reload")==="starter"||location.pathname==="/c/reload-fixture",reloadStarter=params.get("reload")==="starter";
 if(mode==="contenteditable"){
  const old=document.querySelector("#prompt-textarea"),editor=document.createElement("div");
  editor.id=old.id;editor.contentEditable="true";editor.setAttribute("role","textbox");
@@ -59,6 +59,6 @@ button.addEventListener("click",()=>{
  setTimeout(()=>{
   completed(window.fixtureDocumentId+":a"+n);
   if(relocated)document.querySelector("form").append(button);
- },relocated?12000:reloadTest&&n===2?20000:400);
+ },relocated?12000:reloadTest&&n===(reloadStarter?1:2)?20000:400);
 });
 </script>
