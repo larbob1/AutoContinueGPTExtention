@@ -36,6 +36,10 @@ function tests(progressWatch,LIMITS){
  assert("protected draft blocks requests",!at(s,1800000,{protectedDraft:true}).request);
  assert("manual stop disables watchdog",at(s,1800000,{enabled:false}).state===null);
  assert("new epoch resets baseline",at(s,1800000,{epoch:"b"}).elapsedMs===0);
+ assert("fresh lease without heartbeat waits",!at(s,0,{heartbeatAt:null}).request);
+ const grace=at(s,LIMITS.heartbeatMs-1,{heartbeatAt:null});
+ assert("startup grace stays bounded",!grace.request&&grace.state.startedAt===0);
+ assert("missing first heartbeat triggers repair at deadline",at(grace.state,LIMITS.heartbeatMs,{heartbeatAt:null}).request.kind==="repair-controller");
  assert("stale heartbeat requests controller repair",at(s,120000,{heartbeatAt:0}).request.kind==="repair-controller");
  const repair=at(s,120000,{heartbeatAt:0});
  assert("request rate limited",!at(repair.state,121000,{heartbeatAt:0}).request);

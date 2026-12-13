@@ -14,13 +14,18 @@ async function tests(createContentController,createStore,createRuntime){
  check("settings save confirmed",(await c.action("save-settings",settings)).ok&&latest.settings.startingPrompt==="start");
  check("preset save confirmed",(await c.action("save-preset",{name:"Project",prompt:"start"})).ok&&latest.presets.length===1);
  check("enable confirmed",(await c.action("enable")).ok&&latest.enabled);
+ const firstEpoch=(await store.read("current-tab")).epoch;
+ check("new lease does not inherit an old heartbeat",c.health(firstEpoch).heartbeatAt===null);
  await c.tick();check("enabled runtime runs",latest.status==="Monitoring");
+ check("successful tick records real heartbeat",c.health(firstEpoch).heartbeatAt===now);
  check("editing while enabled refused",!(await c.action("save-settings",settings)).ok);
  fail=true;check("failed stop not confirmed",!(await c.action("stop")).ok);
  check("failed stop visible in UI",latest.enabled&&latest.status.includes("Stopped locally"));
  now+=5000;await c.tick();check("failed stop recovered",!latest.enabled);
  check("no actions after manual stop",actions===0);
  check("explicit rearm after stop",(await c.action("enable")).ok&&latest.enabled);
+ const newEpoch=(await store.read("current-tab")).epoch;
+ check("replacement lease has no inherited heartbeat",newEpoch!==firstEpoch&&c.health(newEpoch).heartbeatAt===null);
  const n=adapters;c.invalidate();check("manual input invalidates adapter",adapters===n+1);
  check("normal stop confirmed",(await c.action("stop")).ok&&!latest.enabled);
  check("preset deletion confirmed",(await c.action("delete-preset",{id:latest.presets[0].id})).ok&&latest.presets.length===0);

@@ -32,6 +32,9 @@ function progressWatch(state,obs,now){
   next.lastRequestAt=now;next.lastRequest=kind;
   return result(status,{kind,epoch:next.epoch,issuedAt:now,lastSequence:next.lastSequence});
  }
+ // Allow the first controller tick a bounded startup grace. Do not
+ // invent a healthy heartbeat or renew the grace on each observation.
+ if(obs.heartbeatAt===null&&now-next.startedAt<t.heartbeatMs)return result("waiting for first controller heartbeat");
  if(!Number.isFinite(obs.heartbeatAt)||obs.heartbeatAt>now||now-obs.heartbeatAt>=t.heartbeatMs)
   return request("repair-controller",critical?"critical: controller unresponsive":"controller heartbeat missing");
  if(elapsed>=t.deepMs)return request("review-deep-recovery",critical?"critical: no completed response":"deep recovery review");

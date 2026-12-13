@@ -11,7 +11,7 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
  }
  function state(){return {...progressView(),ready:!!record&&!!library&&!stopPending,enabled:stopPending||(!localStop&&record?.enabled===true),settings:record?.settings||{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},presets:library?.items||[],status,log:[...log]}}
  function draw(){if(!disposed)publish(state())}
- function bind(r){record=r;const e=r.enabled?r.epoch:null;if(e!==epoch||!adapter){epoch=e;adapter=makeAdapter()}draw();return r}
+ function bind(r){record=r;const e=r.enabled?r.epoch:null;if(e!==epoch||!adapter){epoch=e;heartbeatAt=null;adapter=makeAdapter()}draw();return r}
  const proxy={...store,
   async read(){const g=generation,r=await store.read(id);if(g!==generation||disposed)throw Error("Run changed");return bind(r)},
   async checkpoint(_id,lease,revision,value){

@@ -55,7 +55,14 @@ function tests(createPageActions,classify){
  f=fixture();check("safe navigation attempts once",f.run("new-chat",idle)&&f.calls.join(",")==="navigate");
  f=fixture();f.change({turns:[{role:"user",id:"old",text:"old"},{role:"assistant",id:"old-a",text:"done"}],blankRoute:false,completionMarker:true});
  const repeat={...settings,phase:"prepare",expectedKind:"repeat",operationPage:"home"};
- check("old conversation inserts repeat",f.run("insert-repeat",idle,repeat));check("old response not new progress",!f.a.observe({...repeat,phase:"response"}).responseComplete);
+ check("old conversation inserts repeat",f.run("insert-repeat",idle,repeat));
+ const stableBefore=f.a.observe(repeat);
+ check("unchanged snapshot preserves guard",f.a.observe(repeat).guardToken===stableBefore.guardToken);
+ check("unchanged snapshot permits prepareIntent",f.a.prepareIntent("send-repeat",{prior:repeat,before:stableBefore}).intentConversation===null);
+ f.change({sendEnabled:false});let staleIntentRejected=false;
+ try{f.a.prepareIntent("send-repeat",{prior:repeat,before:stableBefore})}catch{staleIntentRejected=true}
+ check("actual DOM change rejects stale prepareIntent",staleIntentRejected);
+ check("old response not new progress",!f.a.observe({...repeat,phase:"response"}).responseComplete);
  f=fixture();f.run("insert-start",idle,prep);const stale=f.a.observe(prep);
  f.a.invalidate(prep);check("manual activity revokes ownership even if text unchanged",!f.a.observe(prep).ownedDraft);
  check("manual invalidation revokes stale guard",stale.guardToken!==f.a.observe(prep).guardToken);
