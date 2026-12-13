@@ -94,9 +94,17 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   if(grant&&(clock()<grant.issuedAt||clock()>=grant.expiresAt)){await rollback();if(current(g))report("Expired action window ["+label+"]");return}
   // From this point onward execution might have occurred, even if it throws.
   // Never use the unapplied reconciliation path for such an outcome.
+  const pending=unapplied;
   unapplied=null;
   const applied=execute(d.action,{before:latest,prior,next,settings:record.settings,epoch:lease});
-  if(applied===false){await rollback();if(current(g))report("Action not applied; rechecking ["+label+"]");return}
+  if(applied===false){
+   // The adapter explicitly confirmed that no effect occurred. Keep the
+   // reconciliation proof until rollback is acknowledged, even if its
+   // storage request fails. Never restore proof after Stop or a new lease.
+   if(!current(g))return;
+   unapplied=pending;
+   await rollback();if(current(g))report("Action not applied; rechecking ["+label+"]");return;
+  }
   if(applied!==true)throw Error("Uncertain effect");
   if(current(g))report(d.reason||"Awaiting evidence");
  }
