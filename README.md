@@ -81,3 +81,6 @@ Run all component suites with `node --test tests/*.test.cjs` using Node 22. The 
 
 ## Long-response safety correction
 A 20-minute response deadline is no longer permission to discard a still-generating or unknown-state answer. The core reports overdue generation and retains its response checkpoint until completion or confirmed idle state; the independent watchdog continues counting the elapsed time and records an incident at 30 minutes. This avoids destroying legitimate work simply because it is slow. It does not automatically repair a frozen document or prove service health. Tests include active and unknown generation beyond the deadline.
+
+## Firefox startup diagnostics
+The first two real Firefox smoke runs timed out waiting for the prompt editor to become enabled. Root cause is unconfirmed. This change exposes allowlisted startup failure stages without including prompts or exception contents, and prints the offline fixture panel status, mount state and diagnostic log on initialization timeout. The next CI run can distinguish a missing content panel from sender identity, tab session, storage and other state failures. No activation or origin checks were relaxed. The seven synthetic tests verify stage propagation and retry.

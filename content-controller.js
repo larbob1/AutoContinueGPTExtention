@@ -18,7 +18,7 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
    if(stopPending){await runtime.tick();const r=await store.read(id);if(!r.enabled){stopPending=false;bind(r);report("Off")}return}
    if(localStop)return;
    const healthy=await runtime.tick();if(healthy!==false)heartbeatAt=clock();
-  })().catch(()=>report("State unavailable; will retry")).finally(()=>{tickPromise=null});
+  })().catch(error=>report("State unavailable; will retry"+(typeof error?.diagnosticCode==="string"&&/^[A-Z_]{1,40}$/.test(error.diagnosticCode)?" ["+error.diagnosticCode+"]":""))).finally(()=>{tickPromise=null});
   return tickPromise;
  }
  async function action(type,payload={}){

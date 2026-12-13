@@ -14,6 +14,7 @@ from pathlib import Path
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -72,7 +73,19 @@ def main():
                 wait = WebDriverWait(driver, 60)
                 def control(name):
                     return driver.find_element(By.ID, "autocontinue-firefox-panel").shadow_root.find_element(By.ID, name)
-                wait.until(lambda _: control("starter").is_enabled())
+                try:
+                    wait.until(lambda _: control("starter").is_enabled())
+                except TimeoutException:
+                    diagnostic = driver.execute_script("""
+                        const host = document.getElementById('autocontinue-firefox-panel');
+                        const root = host?.shadowRoot;
+                        return {mounted: !!host, shadow: !!root,
+                            status: root?.getElementById('status')?.textContent,
+                            log: root?.getElementById('log')?.value,
+                            starterDisabled: root?.getElementById('starter')?.disabled};
+                    """)
+                    print("Fixture initialization diagnostic:", json.dumps(diagnostic), flush=True)
+                    raise
                 assert driver.execute_script("return window.sent.length") == 0
                 starter = control("starter")
                 starter.clear()

@@ -1,4 +1,5 @@
 "use strict";
+const SAFE_STATE_CODES=new Set(["SENDER_FRAME","SENDER_ORIGIN","TAB_ID_READ","TAB_ID_WRITE","LIVE_LEASE_READ","LOCAL_STATE_READ","PRESET_READ"]);
 function installBackgroundTransport({api,bridge,report=()=>{}}){
  const channel="autocontinue:state:v1";
  const commands=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
@@ -8,10 +9,11 @@ function installBackgroundTransport({api,bridge,report=()=>{}}){
   return Promise.resolve().then(()=>bridge.handle(message,sender)).then(value=>{
    if(value===undefined)throw Error("Missing state result");
    return {ok:true,value};
-  }).catch(()=>{
-   try{report("State command failed: "+message.type)}catch{}
+  }).catch(error=>{
+   const code=SAFE_STATE_CODES.has(error?.diagnosticCode)?error.diagnosticCode:"STATE_COMMAND_FAILED";
+   try{report("State command failed: "+message.type+" ["+code+"]")}catch{}
    // Do not expose browser exceptions, prompt contents or storage values.
-   return {ok:false,error:"State command failed: "+message.type};
+   return {ok:false,error:"State command failed: "+message.type,code};
   });
  }
  function removed(tabId){
@@ -31,7 +33,10 @@ function createStateTransport({send,timeoutMs=8000,timers={set:setTimeout,clear:
    Promise.resolve().then(()=>send({...fields,channel,type})),
    new Promise((_,reject)=>{timer=timers.set(()=>reject(Error("State request timed out: "+type)),timeoutMs)})
   ]).finally(()=>timers.clear(timer));
-  if(result?.ok!==true||!Object.hasOwn(result,"value"))throw Error("State request not confirmed: "+type);
+  if(result?.ok!==true||!Object.hasOwn(result,"value")){
+   const error=Error("State request not confirmed: "+type);
+   error.diagnosticCode=SAFE_STATE_CODES.has(result?.code)?result.code:"STATE_COMMAND_FAILED";throw error;
+  }
   return result.value;
  }
  function record(value){

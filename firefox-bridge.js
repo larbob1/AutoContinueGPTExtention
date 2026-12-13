@@ -5,22 +5,25 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
  let queue=Promise.resolve();
  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
  const allowed=url=>typeof url==="string"&&/^https:\/\/(?:chatgpt\.com|chat\.openai\.com)(?:\/|$)/.test(url);
+ const fail=code=>{const error=Error(code);error.diagnosticCode=code;throw error};
+ const checked=async(code,fn)=>{try{return await fn()}catch{fail(code)}};
  const valid=id=>typeof id==="string"&&/^[a-zA-Z0-9-]{1,100}$/.test(id);
  const live=async id=>(await api.storage.session.get(prefix+id))[prefix+id];
  const putLive=(id,value)=>api.storage.session.set({[prefix+id]:value});
  async function identity(sender){
   const tabId=sender?.tab?.id;
-  if(!Number.isInteger(tabId)||tabId<0||sender.frameId!==0||!allowed(sender.url)||!allowed(sender.tab.url))throw Error("Only top-level ChatGPT tabs are supported");
-  let id=await api.sessions.getTabValue(tabId,key);
-  let token=valid(id)?await live(id):null;
+  if(!Number.isInteger(tabId)||tabId<0||sender.frameId!==0)fail("SENDER_FRAME");
+  if(!allowed(sender.url)||!allowed(sender.tab.url))fail("SENDER_ORIGIN");
+  let id=await checked("TAB_ID_READ",()=>api.sessions.getTabValue(tabId,key));
+  let token=valid(id)?await checked("LIVE_LEASE_READ",()=>live(id)):null;
   if(!valid(id)||(claims.has(id)&&claims.get(id)!==tabId)||(token&&token.tabId!==tabId)){
    id=makeId();if(!valid(id))throw Error("Invalid generated identity");
-   await api.sessions.setTabValue(tabId,key,id);
+   await checked("TAB_ID_WRITE",()=>api.sessions.setTabValue(tabId,key,id));
   }
   claims.set(id,tabId);return {id,tabId};
  }
  async function safeRead(id,tabId){
-  const record=await store.read(id);
+  const record=await checked("LOCAL_STATE_READ",()=>store.read(id));
   if(!record.enabled)return record;
   const token=await live(id);
   if(blocked.has(id)||token?.epoch!==record.epoch||token?.tabId!==tabId){
@@ -43,7 +46,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
     if(tokenError)throw Error("Run stopped; session revocation failed");
     return stopped;
    }
-   if(message.type==="listPresets")return store.listPresets();
+   if(message.type==="listPresets")return checked("PRESET_READ",()=>store.listPresets());
    if(message.type==="savePreset")return store.savePreset(message.revision,message.value);
    if(message.type==="deletePreset")return store.deletePreset(message.revision,message.id);
    const record=await safeRead(id,tabId);
