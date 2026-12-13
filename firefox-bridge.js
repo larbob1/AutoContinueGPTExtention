@@ -110,11 +110,17 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
    if(guarded&&!current())throw Error("Stop superseded action");
    if(message.type==="stop"){
     blocked.add(id);
-    let tokenError=false;
-    try{await putLive(id,null)}catch{tokenError=true}
-    const stopped=await store.stop(id);
+    // These two revocations affect different authoritative records. Start
+    // both so a stalled session write cannot prevent durable disabling.
+    // Keep this tab lane occupied until both settle; never race a re-arm.
+    const [tokenResult,stopResult]=await Promise.allSettled([
+     Promise.resolve().then(()=>putLive(id,null)),
+     Promise.resolve().then(()=>store.stop(id))
+    ]);
+    if(stopResult.status==="rejected")throw Error("Durable stop not confirmed");
+    const stopped=stopResult.value;
     cancelWaiting(id);
-    if(tokenError)throw Error("Run stopped; session revocation failed");
+    if(tokenResult.status==="rejected")throw Error("Run stopped; session revocation failed");
     if(pendingStops.get(tab)===ticket)pendingStops.delete(tab);
     return stopped;
    }
