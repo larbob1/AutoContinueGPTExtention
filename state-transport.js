@@ -1,6 +1,6 @@
 "use strict";
 const SAFE_STATE_CODES=new Set(["SENDER_FRAME","SENDER_ORIGIN","TAB_ID_READ","TAB_ID_WRITE","LIVE_LEASE_READ","LOCAL_STATE_READ","PRESET_READ","COMMAND_PENDING","COMMAND_EXPIRED","TAB_CLOSED"]);
-function installBackgroundTransport({api,bridge,report=()=>{}}){
+function installBackgroundTransport({api,bridge,report=()=>{},onActivity=()=>{}}){
  const channel="autocontinue:state:v1";
  const commands=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
  function listener(message,sender){
@@ -8,6 +8,9 @@ function installBackgroundTransport({api,bridge,report=()=>{}}){
   if(!commands.has(message.type))return Promise.resolve({ok:false,error:"Unsupported state command"});
   return Promise.resolve().then(()=>bridge.handle(message,sender)).then(value=>{
    if(value===undefined)throw Error("Missing state result");
+   // Only a confirmed bridge command triggers advisory maintenance.
+   // Do not delay the command response or allow maintenance to change it.
+   try{Promise.resolve(onActivity()).catch(()=>{})}catch{}
    return {ok:true,value};
   }).catch(error=>{
    const code=SAFE_STATE_CODES.has(error?.diagnosticCode)?error.diagnosticCode:"STATE_COMMAND_FAILED";

@@ -90,15 +90,35 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
  api.alarms.onAlarm.addListener(onAlarm);
  // Creating an alarm with an existing name replaces it and resets its
  // scheduled firing. A background restart must preserve a valid alarm.
+ let alarmAttempt=null,alarmCreation=null,lastAlarmAttempt=null,alarmConfirmed=false;
  async function ensureAlarm(){
   try{
    const existing=typeof api.alarms.get==="function"?await deadline(()=>api.alarms.get(alarm)):null;
    if(existing?.name===alarm&&existing.periodInMinutes===1&&Number.isFinite(existing.scheduledTime))return true;
-   await deadline(()=>api.alarms.create(alarm,{periodInMinutes:1}));
+   // A deadline cannot cancel a browser mutation. Retain the pending
+   // registration until it settles; never race it with a replacement.
+   const pending=Promise.resolve(api.alarms.create(alarm,{periodInMinutes:1}));
+   alarmCreation=pending;
+   const release=()=>{if(alarmCreation===pending)alarmCreation=null};
+   pending.then(release,release);
+   await deadline(()=>pending);
    return true;
   }catch{try{report("Watchdog alarm initialization failed")}catch{}return false}
  }
- const alarmReady=ensureAlarm();
- return {tick,alarmReady};
+ function retryAlarm(){
+  if(alarmConfirmed)return Promise.resolve(true);
+  if(alarmAttempt)return alarmAttempt;
+  if(alarmCreation)return Promise.resolve(false);
+  const now=clock();
+  if(!Number.isFinite(now)||now<0||(lastAlarmAttempt!==null&&now-lastAlarmAttempt<60000))return Promise.resolve(false);
+  lastAlarmAttempt=now;
+  const attempt=ensureAlarm().then(ok=>{alarmConfirmed=ok;return ok});
+  alarmAttempt=attempt;
+  const release=()=>{if(alarmAttempt===attempt)alarmAttempt=null};
+  attempt.then(release,release);
+  return attempt;
+ }
+ const alarmReady=retryAlarm();
+ return {tick,alarmReady,retryAlarm};
 }
 if(typeof module!=="undefined")module.exports={createProgressSupervisor,withDeadline};

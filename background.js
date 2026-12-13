@@ -6,6 +6,6 @@
  const store=createStore({storage:api.storage.local,makeId,readDeadline});
  const scheduler=createActionScheduler({storage:api.storage.session,readDeadline});
  const bridge=createFirefoxBridge({api,store,makeId,scheduler,readDeadline});
- installBackgroundTransport({api,bridge,report:message=>console.warn("AutoContinue:",message)});
- createProgressSupervisor({api,bridge,watch:progressWatch,report:(message,tabId)=>console.warn("AutoContinue:",message,tabId)});
+ const supervisor=createProgressSupervisor({api,bridge,watch:progressWatch,report:(message,tabId)=>console.warn("AutoContinue:",message,tabId)});
+ installBackgroundTransport({api,bridge,onActivity:supervisor.retryAlarm,report:message=>console.warn("AutoContinue:",message)});
 })();
