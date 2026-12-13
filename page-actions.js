@@ -66,7 +66,9 @@ function createPageActions({read,classify,effects,clock=Date.now}){
   const attempt=op.sendAttempt;
   let submitRejected=false;
   if(attempt){
+   const now=clock();
    const same=prior.phase==="verify"&&!manualInvalidated&&op.submitted&&op.owned&&
+    Number.isFinite(now)&&Number.isFinite(attempt.at)&&now>=attempt.at&&now-attempt.at<=30000&&
     raw.documentId===op.documentId&&raw.pageId===op.pageId&&raw.composerKey===op.composerKey&&
     raw.online===true&&raw.supported===true&&raw.authenticated===true&&raw.pageLoaded===true&&
     raw.turnsKnown===true&&raw.generating===false&&raw.attachment===false&&raw.usageLimited===false&&
@@ -171,10 +173,14 @@ function createPageActions({read,classify,effects,clock=Date.now}){
       prior.operationPage!==o.pageId||prior.expectedKind!==kind||raw.draftText!==prompt)return false;
    if(action==="retry-send"&&!o.definiteSendFailure)return false;
    const previous=op;
-   op={...op,submitted:true,sendAttempt:{prompt,turns:JSON.stringify(raw.turns),previousKeys:[...(raw.sendRejectionKeys||[])]}};
+   op={...op,submitted:true};
+   delete op.sendAttempt;
+   const submitted=op,at=clock();
    const applied=effects.send(raw,prompt);
    if(applied===false){op=previous;return false}
    if(applied!==true)throw Error("Send outcome uncertain");
+   // No retry evidence after an effect with an uncertain outcome.
+   if(op===submitted&&!manualInvalidated)op.sendAttempt={at,prompt,turns:JSON.stringify(raw.turns),previousKeys:[...(raw.sendRejectionKeys||[])]};
    return true;
   }
   return false;
