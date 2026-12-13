@@ -70,7 +70,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
   }
   return record;
  }
- const types=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
+ const types=new Set(["read","saveSettings","clearSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
  function handle(message,sender){
   if(!types.has(message?.type))return undefined;
   let tab;
@@ -88,7 +88,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
   }
   const version=()=>stopVersions.get(tab)||0;
   let ticket=version();
-  const guarded=["arm","checkpoint","authorize","acquireAction"].includes(message.type);
+  const guarded=["arm","checkpoint","authorize","acquireAction","clearSettings"].includes(message.type);
   const libraryCommand=["listPresets","savePreset","deletePreset"].includes(message.type);
   const current=()=>ticket===version()&&!pendingStops.has(tab)&&!closedTabs.has(tab);
   if(message.type==="stop"){
@@ -134,6 +134,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
    switch(message.type){
     case "read":return record;
     case "saveSettings":return store.saveSettings(id,message.revision,message.value);
+    case "clearSettings":return store.clearSettings(id,message.revision);
     case "arm":{
      const next=await store.arm(id,message.revision);
      if(!current()){blocked.add(id);throw Error("Stop superseded enable")}
