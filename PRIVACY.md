@@ -36,8 +36,12 @@ Confirm the applicable Mozilla data collection and transmission declarations for
 
 ## Fix-branch interface update (unvalidated)
 
-The browser-owned toolbar Stop action adds no permissions or external transmission. It can ask the background bridge to disable the current supported tab when the content panel is unavailable. The in-page panel uses an open shadow root; page scripts may be able to inspect or modify DOM-held values. Rejecting synthetic click events reduces one class of unwanted actions but is not a complete security boundary. Do not store secrets in prompts. Full panel isolation remains a release concern.
+The browser-owned toolbar Stop action adds no permissions or external transmission. It can ask the background bridge to disable the current supported tab when the content panel is unavailable. At that revision the panel used an open shadow root; see the later encapsulation update below. Rejecting synthetic click events reduces one class of unwanted actions but is not a complete security boundary. Do not store secrets in prompts. Full panel isolation remains a release concern.
 
 ## Local cleanup and panel preferences (fix branch, unvalidated)
 
 The panel stores a global collapsed/expanded boolean in Firefox extension local storage, independently of prompt settings. The Clear chat settings control requires a stopped tab and explicit confirmation; it replaces that tab's stored prompt settings and clears its operation metadata while preserving named reusable prompts and other tab records. It does not erase ChatGPT conversations, legacy storage, closed-tab records, or historical profile backups. No automatic expiration or bulk deletion has been added.
+
+## Panel encapsulation follow-up (fix branch, unvalidated)
+
+The panel now uses a closed shadow root to reduce ordinary page-script access to internal controls and saved prompt fields. This is not origin-level isolation, a guarantee of confidentiality, or protection against all hostile host-page behavior. The website can still observe submitted prompts and may observe some user input. Full isolation in an extension-owned document remains a possible future improvement. Do not store credentials or secrets in prompts. No new permissions or external transmission were introduced by this change.
