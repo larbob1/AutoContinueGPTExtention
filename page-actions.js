@@ -9,7 +9,7 @@ function createInputScope(){
   owns(event){return !!editor&&event?.type==="beforeinput"&&event?.isTrusted===true&&typeof event.composedPath==="function"&&event.composedPath().includes(editor)}};
 }
 function createPageActions({read,classify,effects,clock=Date.now}){
- let op={},lastSignature=null,revision=0,manualInvalidated=false;
+ let op={},lastSignature=null,revision=0,manualInvalidated=false,navigationFailure=null;
  const identity=++adapterSequence;
  function snapshot(prior){
   const raw=read();
@@ -60,7 +60,34 @@ function createPageActions({read,classify,effects,clock=Date.now}){
     evidence={pageId:raw.pageId,composerKey:raw.composerKey,documentId:raw.documentId,baselineKnown:true,baselineUserId:null,baselineAssistantId:null,submitted:true,owned:false,confirmedUserId:prior.acceptedStarterUser};
    }else evidence={};
   }
-  const observed=classify({...raw,guardToken:identity+":"+revision},prior,evidence);
+  // A newly visible, explicitly scoped non-delivery notice is only useful
+  // for this exact click and unchanged, owned draft. Never infer rejection
+  // from a generic error, timeout, old notice, or a replaced document.
+  const attempt=op.sendAttempt;
+  let submitRejected=false;
+  if(attempt){
+   const same=prior.phase==="verify"&&!manualInvalidated&&op.submitted&&op.owned&&
+    raw.documentId===op.documentId&&raw.pageId===op.pageId&&raw.composerKey===op.composerKey&&
+    raw.online===true&&raw.supported===true&&raw.authenticated===true&&raw.pageLoaded===true&&
+    raw.turnsKnown===true&&raw.generating===false&&raw.attachment===false&&raw.usageLimited===false&&
+    !raw.manualInteraction&&!raw.contextFull&&!raw.error&&raw.sendEnabled===true&&
+    raw.draftText===attempt.prompt&&JSON.stringify(raw.turns)===attempt.turns;
+   if(!same)delete op.sendAttempt;
+   else submitRejected=Array.isArray(raw.sendRejectionKeys)&&raw.sendRejectionKeys.some(key=>!attempt.previousKeys.includes(key));
+  }
+  let navigationRejected=false;
+  if(navigationFailure){
+   const same=prior.phase==="recover"&&!manualInvalidated&&
+    prior.recoveryPage===navigationFailure.pageId&&raw.pageId===navigationFailure.pageId&&
+    raw.documentId===navigationFailure.documentId&&raw.composerKey===navigationFailure.composerKey&&
+    raw.navigationTarget===navigationFailure.target&&raw.draftText===navigationFailure.draft&&
+    raw.turnsKnown===true&&JSON.stringify(raw.turns)===navigationFailure.turns&&
+    raw.online===true&&raw.supported===true&&raw.authenticated===true&&raw.pageLoaded===true&&
+    raw.generating===false&&raw.attachment===false&&raw.usageLimited===false&&!raw.manualInteraction;
+   if(!same)navigationFailure=null;
+   else navigationRejected=true;
+  }
+  const observed=classify({...raw,submitRejected,navigationRejected,guardToken:identity+":"+revision},prior,evidence);
   // Once user activity has interrupted an operation, only previously verified
   // acceptance may survive, and only for the same user turn and document.
   if(evidence.confirmedUserId&&(observed.latestUserId!==evidence.confirmedUserId||raw.documentId!==evidence.documentId)){
@@ -80,7 +107,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
     preserved={...evidence,documentId:raw.documentId,pageId:raw.pageId,composerKey:raw.composerKey,confirmedUserId:o.latestUserId,owned:false};
    }
   }
-  op=preserved;manualInvalidated=true;revision++;lastSignature=null;
+  op=preserved;navigationFailure=null;manualInvalidated=true;revision++;lastSignature=null;
  }
  function prepareIntent(action,ctx){
   const clear={intentConversation:null,intentUser:null,intentAssistant:null};
@@ -102,7 +129,16 @@ function createPageActions({read,classify,effects,clock=Date.now}){
    if(o.draft&&!o.ownedDraft&&!settings.replaceDraft)return false;
    if(o.busy!==false||!raw.pageLoaded||!raw.pageId)return false;
    // Navigation is an attempt; never declare a new chat opened here.
-   return effects.navigate(raw);
+   // A synchronous browser rejection is distinct from an uncertain redirect.
+   const applied=effects.navigate(raw);
+   if(applied==="rejected"){
+    navigationFailure={pageId:raw.pageId,documentId:raw.documentId,composerKey:raw.composerKey,
+     target:raw.navigationTarget,draft:raw.draftText,turns:JSON.stringify(raw.turns)};
+    manualInvalidated=false;
+    return true;
+   }
+   if(applied===true)navigationFailure=null;
+   return applied;
   }
   if(o.busy!==false||!o.ready||!o.composerKey)return false;
   const kind=action.endsWith("-start")?"start":action.endsWith("-repeat")?"repeat":prior.expectedKind;
@@ -135,7 +171,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
       prior.operationPage!==o.pageId||prior.expectedKind!==kind||raw.draftText!==prompt)return false;
    if(action==="retry-send"&&!o.definiteSendFailure)return false;
    const previous=op;
-   op={...op,submitted:true};
+   op={...op,submitted:true,sendAttempt:{prompt,turns:JSON.stringify(raw.turns),previousKeys:[...(raw.sendRejectionKeys||[])]}};
    const applied=effects.send(raw,prompt);
    if(applied===false){op=previous;return false}
    if(applied!==true)throw Error("Send outcome uncertain");
@@ -155,6 +191,7 @@ function createDomEffects({document,window,read,inputScope=createInputScope()}){
     latest.blankRoute===raw.blankRoute&&latest.completionMarker===raw.completionMarker&&
     latest.navigationAllowed===raw.navigationAllowed&&latest.navigationTarget===raw.navigationTarget&&
     latest.contextFull===raw.contextFull&&latest.error===raw.error&&
+    JSON.stringify(latest.sendRejectionKeys||[])===JSON.stringify(raw.sendRejectionKeys||[])&&
     JSON.stringify(latest.turns)===JSON.stringify(raw.turns);
  }
  function current(raw,requireSend=false){
@@ -199,7 +236,14 @@ function createDomEffects({document,window,read,inputScope=createInputScope()}){
    if(latest.navigationAllowed===false)return false;
    const target=latest.navigationTarget===undefined?"/":latest.navigationTarget;
    if(!["/","/?temporary-chat=true"].includes(target))return false;
-   window.location.assign(target);return true;
+   try{window.location.assign(target);return true}
+   catch(error){
+    // Native synchronous rejection is not a successful navigation. Unknown
+    // exceptions, asynchronous failures, or silence remain ambiguous.
+    if(typeof window.DOMException==="function"&&error instanceof window.DOMException&&error.name==="SecurityError")
+     return "rejected";
+    throw error;
+   }
   }
  };
 }
