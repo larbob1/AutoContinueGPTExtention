@@ -1,5 +1,5 @@
 "use strict";
-const TIMING=Object.freeze({"readyMs":2000,"composerMs":1000,"maxObservationGapMs":5000,"insertRetryMs":5000,"sendRetryMs":5000,"prepareTimeoutMs":60000,"operationTimeoutMs":1200000,"recoveryRetryMs":1200000,"recoveryBackoffMs":[15000,30000,60000,120000],"serviceCooldownMs":60000});
+const TIMING=Object.freeze({"readyMs":2000,"readinessReviewMs":60000,"composerMs":1000,"maxObservationGapMs":5000,"insertRetryMs":5000,"sendRetryMs":5000,"prepareTimeoutMs":60000,"operationTimeoutMs":1200000,"recoveryRetryMs":1200000,"recoveryBackoffMs":[15000,30000,60000,120000],"serviceCooldownMs":60000});
 function decide(state, obs, now) {
   const t=TIMING, clear={stableKey:null,stableSince:null,stableAt:null};
   const wait=(reason,patch={})=>({action:"wait",reason,state:{...state,...patch}});
@@ -13,6 +13,15 @@ function decide(state, obs, now) {
     if(!continuous)return wait(reason,{stableKey:key,stableSince:now,stableAt:now});
     if(now-state.stableSince<minimum)return wait(reason,{stableAt:now});
     return done();
+  }
+  // An unresolved observation gets an actionable diagnostic after one
+  // minute, not permission to navigate or submit. Reuse the checkpointed
+  // stability fields with a distinct key; do not write every polling tick.
+  function unresolved(reason){
+    const key="unresolved:"+obs.pageId;
+    const since=state.stableKey===key&&Number.isFinite(state.stableSince)&&now>=state.stableSince?state.stableSince:now;
+    return wait(now-since>=t.readinessReviewMs?reason+"; review required (no action taken)":reason,
+      {stableKey:key,stableSince:since,stableAt:null});
   }
   function recover(reason){
     if(!configured||!obs.pageId)return reset("configure prompts and confirm page before recovery");
@@ -65,7 +74,6 @@ function decide(state, obs, now) {
         return act("retry-send","confirmed failed submission",{attempts:state.attempts+1,deadline:now+t.operationTimeoutMs});
       });
     }
-    if(now>=state.deadline&&obs.busy===false)return recover("submission uncertain; do not duplicate");
     const verificationMessages={
       "attempt-unobserved":"Submission verification: click evidence unavailable",
       "turns-unavailable":"Submission verification: conversation turns unavailable",
@@ -77,15 +85,20 @@ function decide(state, obs, now) {
       "text-mismatch":"Submission verification: new message text does not match prompt",
       "composer-not-empty":"Submission verification: matching message found, composer not empty"
     };
-    return reset(verificationMessages[obs.submissionProblem]||"submission verification");
+    const reason=verificationMessages[obs.submissionProblem]||"Submission verification";
+    // Elapsed time or an idle editor cannot prove that a click failed.
+    // Keep the original phase so later positive evidence can still settle it.
+    if(now>=state.deadline)return reset(reason+"; deadline exceeded, review required (no resend)");
+    return reset(reason);
   }
   if(state.phase==="response"){
     if(obs.responseComplete===true&&obs.busy===false)return reset("response completed",{...idle,recoveryAttempts:0});
     if(now>=state.deadline){
       // An elapsed deadline is an incident, not evidence that an actively
       // generating or unknown-state response should be discarded.
-      if(obs.busy!==false)return reset("Response deadline exceeded; generation still active or uncertain");
-      return recover("response deadline exceeded; confirmed idle");
+      if(obs.busy===true)return reset("Response deadline exceeded; generation still active");
+      if(obs.busy!==false)return reset("Response deadline exceeded; completion uncertain, review required");
+      return reset("Response deadline exceeded; idle but completion unverified, review required");
     }
     return reset("response pending");
   }
@@ -98,7 +111,7 @@ function decide(state, obs, now) {
         ()=>act(state.expectedKind==="start"?"send-start":"send-repeat","composer ready",{phase:"verify",attempts:1,deadline:now+t.operationTimeoutMs}));
     }
     if(now>=state.deadline&&obs.busy===false)return recover("composer preparation timed out");
-    if(obs.busy!==false||obs.ready!==true||!obs.composerKey)return reset("waiting for composer");
+    if(obs.busy!==false||obs.ready!==true||!obs.composerKey)return reset(now>=state.deadline&&obs.busy!==true?"Composer readiness deadline exceeded; review required":"waiting for composer");
     if(obs.draft&&!obs.ownedDraft&&!state.replaceDraft)return reset("unexpected draft");
     // An identical draft is not necessarily an owned draft. When explicit
     // replacement is enabled, reacquire ownership instead of timing out.
@@ -108,7 +121,10 @@ function decide(state, obs, now) {
   }
   if(obs.busy!==false||obs.ready!==true||!(obs.blank===true||obs.responseComplete===true)||!obs.readyKey){
     const messages={"page-loading":"Waiting for chat page to load","generating":"Response generating; waiting for completion","turn-identity":"Conversation message identities unavailable or ambiguous","turns-missing":"Conversation messages not detected","awaiting-assistant":"Waiting for an assistant response","completion-marker":"Waiting for an idle composer or response completion","completion-settling":"Confirming stable response and idle composer","service-error":"ChatGPT reports an error; waiting for recovery"};
-    return reset(messages[obs.readinessProblem]||"Waiting for confirmed chat readiness");
+    const reason=messages[obs.readinessProblem]||"Waiting for confirmed chat readiness";
+    // An active generation may legitimately take much longer than a minute.
+    // Escalate only unresolved readiness, not a positively busy response.
+    return obs.busy===true?reset(reason):unresolved(reason);
   }
   const kind=obs.blank?"start":"repeat";
   return stable("ready:"+obs.pageId+":"+obs.readyKey+":"+kind,t.readyMs,"confirming chat readiness",
