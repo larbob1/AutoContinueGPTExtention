@@ -2,7 +2,7 @@
 
 The Firefox-only rewrite is now the development implementation on main. The previous implementation is retained in Git history. This is not a verified release.
 
-**Current behavior:** Desktop Firefox, automatic starter/repeat submission after verified readiness, no blanket inactivity pause, and local prompt settings. The DOM adapter recognizes alternate composer and conversation layouts. Live ChatGPT compatibility is not yet certified. The historical engineering notes below describe each change at the time it was made and may mention superseded implementations or tests. For the current candidate, use the main-branch CI results and release checklist.
+**Current behavior:** Desktop Firefox, automatic starter/repeat submission after verified readiness, no blanket inactivity pause, and local prompt settings. The DOM adapter recognizes alternate composer and conversation layouts. Live ChatGPT compatibility is not yet certified. The historical engineering notes below describe each change at the time it was made and may mention superseded implementations or tests. For the main-branch baseline, use the main-branch CI results and release checklist. Changes on this fix branch are unvalidated candidates.
 
 ## Contract
 - Desktop Firefox only; no Chromium or mobile compatibility layers.
@@ -10,7 +10,7 @@ The Firefox-only rewrite is now the development implementation on main. The prev
 - Blank chats send the starting prompt; existing chats continue after a verified finished response.
 - Persist user configuration, enabled state and a per-tab operation checkpoint. No automatic re-enable after an explicit stop.
 - Use a single controller per tab. The browser adapter must persist each operation before acting, verify delivery against the visible conversation, and recheck the current enable lease immediately before side effects.
-- Recovery: 20-minute response deadline; context-full rollover; one retry for a definitively failed send; uncertain submissions are never blindly resent. Confirmed failed new-chat recovery uses 15/30/60/120-second backoff; ambiguous navigation is held for supervisor review.
+- Recovery: 20-minute operation review deadline; context-full rollover only on positive evidence; one retry for a definitively failed send; uncertain submissions or incomplete responses are retained for review rather than automatically discarded. Confirmed failed new-chat recovery uses 15/30/60/120-second backoff; ambiguous navigation is held for supervisor review.
 - Usage limits are not conversation limits. Hold until confirmed service availability, then cooldown. Never use new chats to bypass service limits.
 - Preserve user drafts unless replacement is explicitly enabled. Never remove attachments automatically.
 - Prefer DOM observation over rapid polling; use a low-frequency alarm to check controller health. Report failures and waiting reasons without logging prompts.
@@ -290,3 +290,7 @@ Authorization denial or a failure before DOM execution now attempts a revision-c
 ### Submission identity follow-up (unvalidated)
 
 The observer now coalesces duplicate role-selector wrappers only when the rendered text and explicit website message ID agree within the same physical turn container. Separate or conflicting turns retain distinct identities. After a local submission has passed exact adjacent-turn verification, the adapter retains its confirmed user identity in the same document so older transcript virtualization cannot erase that proof. Initial acceptance still requires the original baseline, exact rendered prompt and an empty draft. Other messages and unrelated documents cannot inherit that acceptance. The new `tests/submission-identity-stability.test.cjs` specifies regression cases; no execution or live-site confirmation is claimed. The owner's unexpected-user-message failure is not yet conclusively diagnosed.
+
+### Completion and unresolved-readiness follow-up (unvalidated)
+
+The production completion tracker now requires three seconds of stable answer, user and composer identity even when visible feedback controls are present. Recognized active generation and explicit busy attributes on the composer, editor or latest turn override completion. Offline, manual suspension, attachment, service-error and usage-limit observations clear completion stability. The classifier does not promote an unknown generation state to idle merely because time elapsed. Idle readiness that remains unresolved for one minute reports an explicit review diagnostic. An expired uncertain send or unverified response retains its phase, permits later positive evidence to settle it, and does not automatically launch a replacement chat. Confirmed context exhaustion and explicit failure recovery remain separately guarded. Existing core deadline assertions were revised to describe this safer policy, and additional completion/diagnostic regression cases were authored, not executed. These changes do not prove live completion compatibility or automatically repair a stalled controller.
