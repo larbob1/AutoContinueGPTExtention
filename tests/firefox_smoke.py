@@ -120,6 +120,27 @@ setInterval(async()=>{
     return archive
 
 
+def panel_snapshot(driver, *, strict=False):
+    """Use WebDriver's shadow-root endpoint, not a page-visible root."""
+    result = {"mounted": False, "pageRootVisible": None, "status": None,
+              "count": None, "log": None, "starterDisabled": None}
+    try:
+        host = driver.find_element(By.ID, "autocontinue-firefox-panel")
+        result["mounted"] = True
+        result["pageRootVisible"] = driver.execute_script(
+            "return arguments[0].shadowRoot !== null", host)
+        root = host.shadow_root
+        for name in ("status", "count"):
+            result[name] = root.find_element(By.ID, name).get_property("textContent")
+        result["log"] = root.find_element(By.ID, "log").get_property("value")
+        result["starterDisabled"] = not root.find_element(By.ID, "starter").is_enabled()
+    except WebDriverException as error:
+        if strict:
+            raise
+        result["inspectionError"] = type(error).__name__
+    return result
+
+
 def start_firefox(options, directory):
     """Retry only a specific transient driver startup failure, before addon installation."""
     for attempt in (1, 2):
@@ -175,14 +196,7 @@ def main():
                 try:
                     enabled_control("starter")
                 except TimeoutException:
-                    diagnostic = driver.execute_script("""
-                        const host = document.getElementById('autocontinue-firefox-panel');
-                        const root = host?.shadowRoot;
-                        return {mounted: !!host, shadow: !!root,
-                            status: root?.getElementById('status')?.textContent,
-                            log: root?.getElementById('log')?.value,
-                            starterDisabled: root?.getElementById('starter')?.disabled};
-                    """)
+                    diagnostic = panel_snapshot(driver)
                     print("Fixture initialization diagnostic:", json.dumps(diagnostic), flush=True)
                     if log_path.exists():
                         lines = log_path.read_text(errors="replace").splitlines()
@@ -190,6 +204,9 @@ def main():
                             "autocontinue", "javascript error", "background", "receiving end", "extensionerror"))]
                         print("Firefox diagnostic log:", "\\n".join(selected[-40:]), flush=True)
                     raise
+                assert driver.execute_script(
+                    "return document.getElementById('autocontinue-firefox-panel').shadowRoot === null"
+                ), "Panel internals exposed through the page DOM"
                 assert driver.execute_script("return window.sent.length") == 0
                 starter = control("starter")
                 starter.clear()
@@ -233,12 +250,9 @@ def main():
                 try:
                     wait.until(progress_during_activity)
                 except TimeoutException:
-                    print("Submission diagnostic:", json.dumps(driver.execute_script("""
-                        const root = document.getElementById('autocontinue-firefox-panel')?.shadowRoot;
-                        return {sent: window.sent, status: root?.getElementById('status')?.textContent,
-                            log: root?.getElementById('log')?.value,
-                            draft: document.querySelector('#prompt-textarea')?.value ?? document.querySelector('#prompt-textarea')?.innerText};
-                    """)), flush=True)
+                    diagnostic = panel_snapshot(driver)
+                    diagnostic["sent"] = driver.execute_script("return window.sent")
+                    print("Submission diagnostic:", json.dumps(diagnostic), flush=True)
                     raise
                 assert driver.execute_script("return window.sent.slice(0,2)") == (
                     ["great lets continue", "great lets continue"] if args.idless else
