@@ -84,3 +84,6 @@ A 20-minute response deadline is no longer permission to discard a still-generat
 
 ## Firefox startup diagnostics
 The first two real Firefox smoke runs timed out waiting for the prompt editor to become enabled. Root cause is unconfirmed. This change exposes allowlisted startup failure stages without including prompts or exception contents, and prints the offline fixture panel status, mount state and diagnostic log on initialization timeout. The next CI run can distinguish a missing content panel from sender identity, tab session, storage and other state failures. No activation or origin checks were relaxed. The seven synthetic tests verify stage propagation and retry.
+
+## Navigation safety at the final effect boundary
+Recovery navigation now requires confirmed idle generation both in the action adapter and immediately before the DOM navigation effect. This is independent of the core decision and protects against stale or future erroneous recovery decisions. Two additional synthetic action checks cover active and unknown generation. The Firefox startup issue remains under investigation; this is a separate prevention fix.

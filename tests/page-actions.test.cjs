@@ -32,6 +32,8 @@ function tests(createPageActions,classify){
  f=fixture();f.fail();check("provably unapplied insertion returns false",!f.run("insert-start",idle,prep));check("failed insertion does not claim draft",!f.a.observe(prep).ownedDraft);
  f=fixture();f.run("insert-start",idle,prep);f.uncertain();let threw=false;try{f.run("send-start",prep)}catch{threw=true}check("ambiguous click propagates",threw);
  f.change({draftText:"",turns:[{role:"user",id:"u",text:settings.startingPrompt}]});check("ambiguous click can later be verified",f.a.observe({...prep,phase:"verify"}).accepted);
+ f=fixture();f.change({generating:true});check("navigation never discards active generation",!f.run("new-chat",idle)&&f.calls.length===0);
+ f=fixture();f.change({generating:undefined});check("unknown generation blocks navigation",!f.run("new-chat",idle)&&f.calls.length===0);
  f=fixture();check("safe navigation attempts once",f.run("new-chat",idle)&&f.calls.join(",")==="navigate");
  f=fixture();f.change({turns:[{role:"user",id:"old",text:"old"},{role:"assistant",id:"old-a",text:"done"}],blankRoute:false,completionMarker:true});
  const repeat={...settings,phase:"prepare",expectedKind:"repeat",operationPage:"home"};

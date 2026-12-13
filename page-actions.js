@@ -49,7 +49,7 @@ function createPageActions({read,classify,effects}){
      o.usageLimited||o.manualInteraction||o.attachment||raw.usageLimited!==false)return false;
   if(action==="new-chat"){
    if(o.draft&&!o.ownedDraft&&!settings.replaceDraft)return false;
-   if(!raw.pageLoaded||!raw.pageId)return false;
+   if(o.busy!==false||!raw.pageLoaded||!raw.pageId)return false;
    // Navigation is an attempt; never declare a new chat opened here.
    return effects.navigate(raw);
   }
@@ -133,7 +133,7 @@ function createDomEffects({document,window,read}){
   },
   navigate(raw){
    const latest=read();
-   if(!same(raw,latest)||latest.pageLoaded!==true)return false;
+   if(!same(raw,latest)||latest.pageLoaded!==true||latest.generating!==false)return false;
    // Only the supported ChatGPT origin, not a user-supplied URL.
    if(!["https://chatgpt.com","https://chat.openai.com"].includes(window.location.origin))return false;
    window.location.assign("/");return true;
