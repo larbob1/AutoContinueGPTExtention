@@ -21,6 +21,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     needs: regression
+    strategy:
+      fail-fast: false
+      matrix:
+        editor: [textarea, contenteditable]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,4 +32,4 @@ jobs:
           python-version: '3.12'
       - run: firefox --version && geckodriver --version
       - run: python -m pip install selenium==4.27.1
-      - run: python tests/firefox_smoke.py
+      - run: python tests/firefox_smoke.py --editor ${{ matrix.editor }}

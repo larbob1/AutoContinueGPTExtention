@@ -4,6 +4,7 @@ A disposable copy of the extension is restricted to localhost. Production
 source and permissions are never modified, and no ChatGPT account is used.
 """
 import json
+import argparse
 import shutil
 import tempfile
 import threading
@@ -60,6 +61,9 @@ def build_fixture_extension(directory):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--editor", choices=("textarea", "contenteditable"), default="textarea")
+    args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -76,7 +80,7 @@ def main():
             service = Service(log_output=str(log_path))
             with webdriver.Firefox(options=options, service=service) as driver:
                 driver.install_addon(str(archive), temporary=True)
-                driver.get(f"http://127.0.0.1:{server.server_port}/")
+                driver.get(f"http://127.0.0.1:{server.server_port}/?editor={args.editor}")
                 wait = WebDriverWait(driver, 60)
                 def control(name):
                     return driver.find_element(By.ID, "autocontinue-firefox-panel").shadow_root.find_element(By.ID, name)
@@ -111,7 +115,23 @@ def main():
                 repeat.clear()
                 repeat.send_keys("Offline repeat prompt")
                 enabled_control("save-settings").click()
-                enabled_control("enable").click()
+                enabled_control("enable")
+                # A real user draft must remain intact, even while automation is armed.
+                if args.editor == "contenteditable":
+                    editor = driver.find_element(By.ID, "prompt-textarea")
+                    editor.send_keys("Protected manual draft")
+                    enabled_control("enable").click()
+                    wait.until(lambda _: "protected" in control("status").text.lower())
+                    time.sleep(5)
+                    assert driver.execute_script("return window.sent.length") == 0
+                    assert editor.text == "Protected manual draft", "User draft changed"
+                    enabled_control("stop").click()
+                    wait.until(lambda _: not control("stop").is_enabled())
+                    editor.clear()
+                    # Trusted input starts a 30-second interaction hold. Do not bypass it.
+                    enabled_control("enable").click()
+                else:
+                    enabled_control("enable").click()
                 try:
                     wait.until(lambda _: driver.execute_script("return window.sent.length >= 2"))
                 except TimeoutException:
@@ -119,7 +139,7 @@ def main():
                         const root = document.getElementById('autocontinue-firefox-panel')?.shadowRoot;
                         return {sent: window.sent, status: root?.getElementById('status')?.textContent,
                             log: root?.getElementById('log')?.value,
-                            draft: document.querySelector('#prompt-textarea')?.value};
+                            draft: document.querySelector('#prompt-textarea')?.value ?? document.querySelector('#prompt-textarea')?.innerText};
                     """)), flush=True)
                     raise
                 assert driver.execute_script("return window.sent.slice(0,2)") == [
@@ -129,7 +149,7 @@ def main():
                 count = driver.execute_script("return window.sent.length")
                 time.sleep(12)
                 assert driver.execute_script("return window.sent.length") == count, "Submission after Stop"
-                print("Firefox smoke passed: automatic panel, settings, starter, repeat, manual stop.")
+                print(f"Firefox smoke passed ({args.editor}): automatic panel, settings, starter, repeat, manual stop.")
     finally:
         server.shutdown()
         server.server_close()
