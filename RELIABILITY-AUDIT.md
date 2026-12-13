@@ -71,3 +71,7 @@ Periodic activity-triggered revalidation now detects a subsequently missing or m
 
 ### Closed-tab monitor cleanup
 The supervisor rejects stale discovery/health results for closed tabs and coalesces removal of their secondary monitor keys after pending writes settle. 11 integrated assertions passed; other tabs keep monitoring. A permanently pending write or lost background can still leave stale secondary metadata, but cannot authorize a run.
+
+
+### Scheduler request expiry before mutation
+Stopped, closed and expired requests are rejected before touching scheduler state when still queued or awaiting a read. 10 new assertions passed. Already-started mutations remain serialized until actual settlement; no force-unlock or early release is introduced.

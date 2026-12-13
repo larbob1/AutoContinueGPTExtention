@@ -146,7 +146,11 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
      fresh();
      // The shared scheduler owns its mutation until settlement. Do not
      // hold this tab lane while waiting for that independent reservation.
-     return {id,pending:Promise.resolve(scheduler.acquire(id))};
+     const eligible=()=>{
+      const age=clock()-admittedAt;
+      return current()&&!blocked.has(id)&&claims.get(id)===tab&&Number.isFinite(age)&&age>=0&&age<maxQueueAgeMs;
+     };
+     return {id,pending:Promise.resolve(scheduler.acquire(id,eligible))};
     case "authorize":
      {const allowed=!blocked.has(id)&&record.enabled&&await store.authorize(id,message.epoch,message.revision);fresh();return allowed&&current()}
    }

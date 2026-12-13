@@ -19,10 +19,13 @@ function createActionScheduler({storage,clock=Date.now,windowMs=5000,waiterTtlMs
   return {now,state:{...state,lastClock:now,grant:g&&now<g.expiresAt?g:null,waiters:state.waiters.filter(w=>now-w.seenAt<waiterTtlMs)}};
  }
  const save=state=>storage.set({[key]:state});
- function acquire(owner){
+ function acquire(owner,eligible=()=>true){
   return serial(async()=>{
-   if(!validOwner(owner))throw Error("Missing scheduler owner");
-   const {now,state}=await load();if(!state)return null;
+   if(!validOwner(owner)||typeof eligible!=="function")throw Error("Invalid scheduler request");
+   // Eligibility is synchronous and side-effect free. Check both before
+   // the read and after it: a queued request may expire or be revoked.
+   if(eligible()!==true)return null;
+   const {now,state}=await load();if(!state||eligible()!==true)return null;
    const waiting=state.waiters.find(w=>w.owner===owner);
    if(waiting)waiting.seenAt=now;else state.waiters.push({owner,seenAt:now});
    if(state.grant||state.waiters[0].owner!==owner){await save(state);return null}
@@ -30,7 +33,7 @@ function createActionScheduler({storage,clock=Date.now,windowMs=5000,waiterTtlMs
    const grant={owner,issuedAt:now,expiresAt:now+windowMs};state.grant=grant;
    await save(state);
    const after=clock();
-   if(after<grant.issuedAt||after>=grant.expiresAt)return null;
+   if(after<grant.issuedAt||after>=grant.expiresAt||eligible()!==true)return null;
    return {issuedAt:grant.issuedAt,expiresAt:grant.expiresAt};
   });
  }
