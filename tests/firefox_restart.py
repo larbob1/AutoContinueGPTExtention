@@ -1,8 +1,12 @@
-"""Full Firefox restart with a disposable profile and loopback fixture.
+"""Clean Firefox restart or abrupt crash with a disposable loopback profile.
 
 Temporary addon storage is retained using Mozilla's documented development
 preferences, only within this test profile. No production preferences change.
 """
+import argparse
+import os
+import select
+import signal
 import tempfile
 import threading
 import time
@@ -17,7 +21,37 @@ from selenium.common.exceptions import NoSuchWindowException
 from firefox_smoke import Handler, build_fixture_extension, start_firefox
 
 
+def crash_fixture_browser(driver, profile):
+    """Terminate only the verified Firefox process owned by this disposable test."""
+    pid = driver.capabilities.get("moz:processID")
+    assert isinstance(pid, int) and pid > 1 and pid != os.getpid()
+    assert Path(driver.capabilities["moz:profile"]).resolve() == profile.resolve()
+    # A pidfd prevents a recycled numeric PID from being signalled.
+    fd = os.pidfd_open(pid)
+    try:
+        proc = Path("/proc") / str(pid)
+        args = (proc / "cmdline").read_bytes().split(b"\0")
+        executable = (proc / "exe").resolve().name
+        assert executable in ("firefox", "firefox-bin"), executable
+        assert any(
+            arg in (b"-profile", b"--profile")
+            and index + 1 < len(args)
+            and Path(os.fsdecode(args[index + 1])).resolve() == profile.resolve()
+            for index, arg in enumerate(args)
+        ), "Refusing to terminate a process without the exact disposable profile"
+        print("Abruptly terminating verified disposable Firefox process.", flush=True)
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+        poll = select.poll()
+        poll.register(fd, select.POLLIN)
+        assert poll.poll(15000), "Fixture Firefox did not exit after termination"
+    finally:
+        os.close(fd)
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--crash", action="store_true")
+    args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     origin = f"http://127.0.0.1:{server.server_port}"
@@ -38,6 +72,8 @@ def main():
                 options.set_preference("extensions.webextensions.keepUuidOnUninstall", True)
                 options.set_preference("browser.startup.page", 3)
                 options.set_preference("browser.sessionstore.resume_from_crash", True)
+                if args.crash:
+                    options.set_preference("browser.sessionstore.max_resumed_crashes", -1)
                 options.set_preference("browser.sessionstore.interval", 1000)
                 options.set_preference("browser.sessionstore.resume_session_once", True)
                 driver, _ = start_firefox(options, logs)
@@ -78,7 +114,14 @@ def main():
                 old_pid = driver.capabilities.get("moz:processID")
                 old_url = driver.current_url
                 time.sleep(2)
-                print("Closing Firefox with an active synthetic run.", flush=True)
+                if args.crash:
+                    # Give sessionstore a chance to persist the active tab before
+                    # an unclean exit. The restored exact URL is asserted below.
+                    WebDriverWait(driver, 20).until(
+                        lambda _: (profile / "sessionstore-backups" / "recovery.jsonlz4").is_file())
+                    crash_fixture_browser(driver, profile)
+                else:
+                    print("Closing Firefox with an active synthetic run.", flush=True)
 
             with launch("after-restart") as driver:
                 assert Path(driver.capabilities["moz:profile"]).resolve() == profile.resolve()
@@ -116,7 +159,8 @@ def main():
                     "Offline restart starter", "Offline restart repeat"]
                 enabled("stop").click()
                 wait.until(lambda _: not control("stop").is_enabled())
-                print("Full Firefox restart gate passed.", flush=True)
+                print("Abrupt Firefox crash recovery gate passed." if args.crash else
+                      "Full Firefox restart gate passed.", flush=True)
     finally:
         server.shutdown()
         server.server_close()

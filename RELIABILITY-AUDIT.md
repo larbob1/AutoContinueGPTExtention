@@ -51,3 +51,7 @@ Identity admission now uses a synchronous check-and-claim before asynchronous pe
 
 ### Startup recovery regression (run 49060523726)
 Startup diagnostics failed after identity isolation because an unsuccessful write left a reserved claim that a retry could reject. The fix retains and reuses the original per-tab pending identity, including uncertain acknowledgements, with duplicate exclusion preserved. The mock now retains the successfully written identity without changing assertions. 18 new assertions and all seven existing startup diagnostic assertions passed in targeted execution. Full CI pending.
+
+
+### Unexpected Firefox process exit gate
+Added an independent abrupt-crash variant of the disposable profile restart harness, restricted to the verified test process via Linux pidfd, with exact restored-tab, saved-prompt, no-silent-rearm and explicit recovery assertions. No production changes. CI result pending; this is not automatic resumption after a full browser process crash.
