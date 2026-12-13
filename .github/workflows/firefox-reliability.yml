@@ -1,0 +1,31 @@
+name: Firefox reliability checks
+on:
+  push:
+    branches: [rewrite/firefox-only]
+  pull_request:
+    branches: [rewrite/firefox-only]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/*.test.cjs
+  firefox-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    needs: regression
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: firefox --version && geckodriver --version
+      - run: python -m pip install selenium==4.27.1
+      - run: python tests/firefox_smoke.py

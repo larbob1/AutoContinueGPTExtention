@@ -1,0 +1,100 @@
+"""Real Firefox integration smoke test, using only a loopback fixture.
+
+A disposable copy of the extension is restricted to localhost. Production
+source and permissions are never modified, and no ChatGPT account is used.
+"""
+import json
+import shutil
+import tempfile
+import threading
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.firefox.options import Options
+from selenium.webdriver.support.ui import WebDriverWait
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = (ROOT / "tests" / "fixtures" / "chat.html").read_bytes()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(FIXTURE)))
+        self.end_headers()
+        self.wfile.write(FIXTURE)
+
+
+def build_fixture_extension(directory):
+    manifest = json.loads((ROOT / "manifest.json").read_text())
+    names = set(manifest["background"]["scripts"])
+    for item in manifest["content_scripts"]:
+        names.update(item["js"])
+        item["matches"] = ["http://127.0.0.1/*"]
+    manifest["host_permissions"] = ["http://127.0.0.1/*"]
+    manifest["browser_specific_settings"]["gecko"]["id"] = "autocontinue-smoke@local.example"
+    manifest["name"] = "AutoContinue offline smoke fixture"
+    build = directory / "extension"
+    build.mkdir()
+    for name in names:
+        shutil.copyfile(ROOT / name, build / name)
+    bridge = build / "firefox-bridge.js"
+    source = bridge.read_text()
+    start = source.index(" const allowed=url=>")
+    end = source.index("\n", start)
+    source = source[:start] + ' const allowed=url=>typeof url==="string"&&/^http:\\/\\/127\\.0\\.0\\.1:\\d+\\//.test(url);' + source[end:]
+    bridge.write_text(source)
+    (build / "manifest.json").write_text(json.dumps(manifest))
+    archive = directory / "fixture.xpi"
+    with zipfile.ZipFile(archive, "w") as out:
+        for file in sorted(build.iterdir()):
+            out.write(file, file.name)
+    return archive
+
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = build_fixture_extension(Path(tmp))
+            options = Options()
+            options.add_argument("-headless")
+            with webdriver.Firefox(options=options) as driver:
+                driver.install_addon(str(archive), temporary=True)
+                driver.get(f"http://127.0.0.1:{server.server_port}/")
+                wait = WebDriverWait(driver, 60)
+                def control(name):
+                    return driver.find_element(By.ID, "autocontinue-firefox-panel").shadow_root.find_element(By.ID, name)
+                wait.until(lambda _: control("starter").is_enabled())
+                assert driver.execute_script("return window.sent.length") == 0
+                starter = control("starter")
+                starter.clear()
+                starter.send_keys("Offline starting prompt")
+                repeat = control("repeat")
+                repeat.clear()
+                repeat.send_keys("Offline repeat prompt")
+                wait.until(lambda _: control("save-settings").is_enabled()).click()
+                wait.until(lambda _: control("enable").is_enabled()).click()
+                wait.until(lambda _: driver.execute_script("return window.sent.length >= 2"))
+                assert driver.execute_script("return window.sent.slice(0,2)") == [
+                    "Offline starting prompt", "Offline repeat prompt"]
+                wait.until(lambda _: control("stop").is_enabled()).click()
+                wait.until(lambda _: not control("stop").is_enabled())
+                count = driver.execute_script("return window.sent.length")
+                time.sleep(12)
+                assert driver.execute_script("return window.sent.length") == count, "Submission after Stop"
+                print("Firefox smoke passed: automatic panel, settings, starter, repeat, manual stop.")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

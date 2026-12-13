@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AutoContinue offline test fixture</title>
+<main>
+  <section id="conversation"></section>
+  <form>
+    <textarea id="prompt-textarea" aria-label="Prompt"></textarea>
+    <button type="button" data-testid="send-button" disabled>Send</button>
+  </form>
+</main>
+<script>
+const editor=document.querySelector("textarea"),button=document.querySelector("button"),conversation=document.querySelector("#conversation");
+let n=0,busy=false;
+window.sent=[];
+editor.addEventListener("input",()=>{button.disabled=busy||!editor.value});
+function turn(role,text,id){
+ const wrap=document.createElement("article");wrap.dataset.testid="conversation-turn-"+id;
+ const body=document.createElement("div");body.dataset.messageAuthorRole=role;body.dataset.messageId=id;body.textContent=text;body.style.whiteSpace="pre-wrap";
+ wrap.append(body);conversation.append(wrap);return wrap;
+}
+button.addEventListener("click",()=>{
+ if(busy||!editor.value)return;
+ const prompt=editor.value;window.sent.push(prompt);n++;
+ turn("user",prompt,"u"+n);editor.value="";busy=true;
+ button.dataset.testid="stop-button";button.textContent="Stop";button.disabled=false;
+ if(location.pathname==="/")history.replaceState({},"","/c/fixture");
+ setTimeout(()=>{
+  const a=turn("assistant","Synthetic completed response "+n,"a"+n);
+  const copy=document.createElement("button");copy.type="button";copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
+  busy=false;button.dataset.testid="send-button";button.textContent="Send";button.disabled=!editor.value;
+ },400);
+});
+</script>
