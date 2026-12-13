@@ -62,6 +62,14 @@
  });
  window.addEventListener("pageshow",e=>{if(e.persisted&&suspended){suspended=false;loop()}});
  browser.runtime.onMessage.addListener(m=>{
+  if(m?.channel==="autocontinue:toolbar:v1"&&m.type==="stop"){
+   if(suspended||!controller)return Promise.resolve(false);
+   // Stop latches locally before any asynchronous persistence. A missing
+   // panel must not prevent it; remounting is only best effort.
+   const result=controller.action("stop");
+   try{mount();schedule()}catch{}
+   return Promise.resolve(result).then(r=>r?.ok===true,()=>false);
+  }
   if(m?.channel!=="autocontinue:watch:v1")return undefined;
   if(suspended||!controller)return Promise.resolve(m.type==="health"?null:false);
   if(m.type==="health")return Promise.resolve(controller.health(m.epoch));
