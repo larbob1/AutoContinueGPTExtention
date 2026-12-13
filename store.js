@@ -94,6 +94,13 @@ function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
   return {
     read:id=>serial(id,()=>tab(id)),
     saveSettings:(id,revision,value)=>serial(id,async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Stop before editing");return save(id,old,{settings:settings(value)})}),
+    // Clear only this disabled tab's saved settings and stale operation
+    // metadata. Keep a monotonic revision and leave the shared library intact.
+    clearSettings:(id,revision)=>serial(id,async()=>{
+      const old=await tab(id);expect(old,revision);
+      if(old.enabled)throw Error("Stop before clearing settings");
+      return save(id,old,{settings:defaults(),enabled:false,epoch:null,checkpoint:null,progress:null});
+    }),
     arm:(id,revision)=>serial(id,async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Already enabled");settings(old.settings);const epoch=makeId();if(typeof epoch!=="string"||!epoch||epoch===old.epoch)throw Error("Invalid new lease");return save(id,old,{enabled:true,epoch,checkpoint:null,progress:{epoch,startedAt:clock(),lastProgressAt:clock(),sequence:0,lastAssistantId:null}})}),
     stop:id=>serial(id,async()=>{const old=await tab(id);return save(id,old,{enabled:false,epoch:null,checkpoint:null,progress:null})}),
     checkpoint:(id,epoch,revision,value)=>serial(id,async()=>{const old=await tab(id);if(!lease(old,epoch))throw Error("Run stopped or replaced");expect(old,revision);const clean=checkpoint(value),at=clock();
