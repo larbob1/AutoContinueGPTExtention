@@ -66,12 +66,14 @@ function decide(state, obs, now) {
   }
   if(state.phase==="prepare"){
     if(obs.pageId!==state.operationPage||obs.newTurn===true)return reset("page changed; reassess",idle);
-    if(now>=state.deadline&&obs.busy===false)return recover("composer preparation timed out");
-    if(obs.busy!==false||obs.ready!==true||!obs.composerKey)return reset("waiting for composer");
-    if(obs.ownedDraft===true&&obs.exactPrompt===true&&obs.sendReady===true){
+    // A healthy owned composer can wait longer than the preparation deadline
+    // for a shared action window. Expiry is not evidence of a broken draft.
+    if(obs.busy===false&&obs.ready===true&&obs.composerKey&&obs.ownedDraft===true&&obs.exactPrompt===true&&obs.sendReady===true){
       return stable("send:"+obs.pageId+":"+obs.composerKey,t.composerMs,"confirming exact prompt and send readiness",
         ()=>act(state.expectedKind==="start"?"send-start":"send-repeat","composer ready",{phase:"verify",attempts:1,deadline:now+t.operationTimeoutMs}));
     }
+    if(now>=state.deadline&&obs.busy===false)return recover("composer preparation timed out");
+    if(obs.busy!==false||obs.ready!==true||!obs.composerKey)return reset("waiting for composer");
     if(obs.draft&&!obs.ownedDraft&&!state.replaceDraft)return reset("unexpected draft");
     if(obs.exactPrompt!==true&&now>=(state.retryAt||0))
       return act("insert-"+state.expectedKind,"retry prompt insertion",{retryAt:now+t.insertRetryMs});
