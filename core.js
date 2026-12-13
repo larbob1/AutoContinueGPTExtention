@@ -85,7 +85,8 @@ function decide(state, obs, now) {
       "text-mismatch":"Submission verification: new message text does not match prompt",
       "composer-not-empty":"Submission verification: matching message found, composer not empty"
     };
-    const reason=verificationMessages[obs.submissionProblem]||"Submission verification";
+    const starterTransition=state.expectedKind==="start"&&state.operationPage&&obs.pageId!==state.operationPage;
+    const reason=starterTransition?"Starter submission unconfirmed after page transition (no resend)":verificationMessages[obs.submissionProblem]||"Submission verification";
     // Elapsed time or an idle editor cannot prove that a click failed.
     // Keep the original phase so later positive evidence can still settle it.
     if(now>=state.deadline)return reset(reason+"; deadline exceeded, review required (no resend)");
