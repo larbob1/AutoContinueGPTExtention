@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>AutoContinue offline test fixture</title>
-<style>#prompt-textarea{display:block;min-height:70px;width:60%;white-space:pre-wrap;border:1px solid #777;padding:8px} main{max-width:700px} </style>
+<style>#prompt-textarea,.fixture-alt-editor{display:block;min-height:70px;width:60%;white-space:pre-wrap;border:1px solid #777;padding:8px} main{max-width:700px} </style>
 <main>
   <section id="conversation"></section>
   <form>
@@ -11,12 +11,19 @@
 </main>
 <script>
 const params=new URLSearchParams(location.search),mode=params.get("editor"),faults=params.get("faults")==="1",reloadTest=params.get("reload")==="1"||params.get("reload")==="starter"||location.pathname==="/c/reload-fixture",reloadStarter=params.get("reload")==="starter";
-if(mode==="contenteditable"){
+if(mode==="contenteditable"||mode==="alternate-contenteditable"){
  const old=document.querySelector("#prompt-textarea"),editor=document.createElement("div");
  editor.id=old.id;editor.contentEditable="true";editor.setAttribute("role","textbox");
  editor.setAttribute("aria-label","Prompt");old.replaceWith(editor);
 }
 const editor=document.querySelector("#prompt-textarea"),button=document.querySelector("button"),conversation=document.querySelector("#conversation");
+const alternate=mode==="alternate-contenteditable"||mode==="alternate-textarea";
+if(alternate){
+ editor.id="fixture-alternate-editor";editor.classList.add("fixture-alt-editor");
+ editor.closest("form").setAttribute("data-chatgpt-composer","");
+ if(editor.tagName==="TEXTAREA")editor.name="prompt-textarea";else editor.classList.add("ProseMirror");
+ button.removeAttribute("data-testid");button.setAttribute("aria-label","Send prompt");
+}
 const draft=()=>editor.tagName==="TEXTAREA"?editor.value:editor.innerText;
 const clearDraft=()=>{if(editor.tagName==="TEXTAREA")editor.value="";else editor.textContent=""};
 let n=0,busy=false;
@@ -35,7 +42,7 @@ function turn(role,text,id){
 function completed(id){
  const a=turn("assistant","Synthetic completed response "+n,id);
  const copy=document.createElement("button");copy.type="button";copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
- busy=false;button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();
+ busy=false;if(alternate){button.removeAttribute("data-testid");button.setAttribute("aria-label","Send prompt")}else button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();
  window.completedAt.push(Date.now());persist();
 }
 if(saved){
@@ -53,7 +60,7 @@ button.addEventListener("click",()=>{
  if(busy||!draft())return;
  const prompt=draft();window.sent.push(prompt);n++;
  turn("user",prompt,window.fixtureDocumentId+":u"+n);clearDraft();busy=true;
- button.dataset.testid="stop-button";button.textContent="Stop";button.disabled=false;
+ if(alternate){button.removeAttribute("data-testid");button.setAttribute("aria-label","Stop generating response")}else button.dataset.testid="stop-button";button.textContent="Stop";button.disabled=false;
  const relocated=faults&&n===1;
  if(relocated)document.querySelector("main").append(button);
  if(location.pathname==="/")history.replaceState({},"",reloadTest?"/c/reload-fixture":"/c/fixture");

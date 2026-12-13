@@ -144,7 +144,7 @@ def start_firefox(options, directory):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--editor", choices=("textarea", "contenteditable"), default="textarea")
+    parser.add_argument("--editor", choices=("textarea", "contenteditable", "alternate-textarea", "alternate-contenteditable"), default="textarea")
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -198,8 +198,8 @@ def main():
                 enabled_control("save-settings").click()
                 enabled_control("enable")
                 # A real user draft must remain intact, even while automation is armed.
-                if args.editor == "contenteditable":
-                    editor = driver.find_element(By.ID, "prompt-textarea")
+                if args.editor in ("contenteditable", "alternate-contenteditable"):
+                    editor = driver.find_element(By.ID, "fixture-alternate-editor" if args.editor.startswith("alternate") else "prompt-textarea")
                     editor.send_keys("Protected manual draft")
                     enabled_control("enable").click()
                     wait.until(lambda _: "protected" in control("status").text.lower())

@@ -1,5 +1,6 @@
 "use strict";
 let adapterSequence=0;
+const resolveComposerTargets=typeof module!=="undefined"&&module.exports?require("./page-observer.js").findComposerTargets:findComposerTargets;
 function createInputScope(){
  let editor=null;
  return {run(target,fn){const previous=editor;editor=target;try{return fn()}finally{editor=previous}},
@@ -122,15 +123,7 @@ function createPageActions({read,classify,effects}){
  return {observe,execute,prepareIntent,invalidate};
 }
 function createDomEffects({document,window,read,inputScope=createInputScope()}){
- const visible=e=>!!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']");
- function targets(){
-  const editors=Array.from(document.querySelectorAll("#prompt-textarea")).filter(visible);
-  if(editors.length!==1)return {};
-  const editor=editors[0],composer=editor.closest("form")||editor.closest("[data-type='unified-composer']");
-  if(!composer||!(editor.tagName==="TEXTAREA"||editor.isContentEditable))return {};
-  const buttons=Array.from(composer.querySelectorAll("button[data-testid='send-button']")).filter(visible);
-  return {editor,button:buttons.length===1?buttons[0]:null};
- }
+ function targets(){return resolveComposerTargets(document)}
  function same(raw,latest){
   return latest.pageId===raw.pageId&&latest.documentId===raw.documentId&&latest.composerKey===raw.composerKey&&
     latest.pageLoaded===true&&latest.composerKnown===true&&latest.turnsKnown===true&&
@@ -171,6 +164,8 @@ function createDomEffects({document,window,read,inputScope=createInputScope()}){
    const {editor,button}=targets();
    if(!editor||!button||!current(raw,true)||raw.draftText!==prompt||button.disabled||
       button.getAttribute("aria-disabled")==="true")return false;
+   const checked=targets();
+   if(checked.editor!==editor||checked.button!==button)return false;
    button.click();return true;
   },
   navigate(raw){

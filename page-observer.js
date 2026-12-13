@@ -40,19 +40,57 @@ function classifyPage(raw,prior,operation={}){
   guardToken:typeof raw.guardToken==="string"?raw.guardToken:"",
   latestUserId:user?.id||null,latestAssistantId:assistant?.id||null};
 }
+// The observer and final DOM effects must agree on the exact target.
+const composerSendSelectors=["button[data-testid='send-button']","button[aria-label='Send prompt' i]","button[aria-label='Send message' i]","button[aria-label='Send' i]"];
+const composerStopSelectors=["button[data-testid='stop-button']","button[data-testid='stop-generating-button']","button[aria-label*='stop generating' i]","button[aria-label*='stop streaming' i]","button[aria-label='Stop response' i]","#composer-submit-button[aria-label='Stop' i]"];
+function composerVisible(e){return !!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']")}
+function composerNodes(root,selectors){
+ return [...new Set(selectors.flatMap(s=>Array.from(root.querySelectorAll(s)).filter(composerVisible)))];
+}
+function findComposerTargets(document){
+ const primary=Array.from(document.querySelectorAll("#prompt-textarea")).filter(composerVisible);
+ const isEditor=e=>!!e&&!e.disabled&&!e.readOnly&&(e.tagName==="TEXTAREA"||e.isContentEditable===true);
+ const scope=e=>e.closest("[data-type='unified-composer']")||e.closest("[data-chatgpt-composer]")||e.closest("form");
+ const result=(editor,composer)=>{
+  const buttons=composerNodes(composer,composerSendSelectors);
+  return {editor,composer,send:buttons,button:buttons.length===1?buttons[0]:null,problem:null};
+ };
+ if(primary.length>1)return {problem:"editor-ambiguous"};
+ if(primary.length===1&&isEditor(primary[0])){
+  const composer=scope(primary[0]);
+  return composer?result(primary[0],composer):{problem:"composer-unrecognized"};
+ }
+ // Alternate editors must belong to a recognized chat composer or a
+ // form with a chat send/stop control. Never use generic page textboxes.
+ const candidates=composerNodes(document,[
+  "#mobile-composer-prompt","textarea[name='prompt-textarea']",
+  "#prompt-textarea textarea","#prompt-textarea [contenteditable='true']",
+  "form .ProseMirror[contenteditable='true']","form [contenteditable='true'][role='textbox']",
+  "[data-type='unified-composer'] [contenteditable='true']",
+  "[data-type='unified-composer'] textarea","[data-chatgpt-composer] [contenteditable='true']",
+  "[data-chatgpt-composer] textarea"
+ ]).filter(e=>isEditor(e)&&!e.closest("[data-message-author-role],nav,aside,[role='dialog'],[aria-modal='true']"));
+ const scoped=candidates.map(editor=>({editor,composer:scope(editor)})).filter(({editor,composer})=>{
+  if(!composer)return false;
+  if(editor.closest("[data-type='unified-composer']")||editor.closest("[data-chatgpt-composer]"))return true;
+  return composerNodes(composer,[...composerSendSelectors,...composerStopSelectors]).length>0;
+ });
+ if(scoped.length>1)return {problem:"editor-ambiguous"};
+ if(scoped.length===1)return result(scoped[0].editor,scoped[0].composer);
+ return {problem:primary.length||candidates.length?"composer-unrecognized":"editor-missing"};
+}
 function readPage(document,env){
  const q=s=>Array.from(document.querySelectorAll(s));
- const visible=e=>!!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']");
+ const visible=composerVisible;
  const all=s=>q(s).filter(visible);
  const text=e=>e?.innerText??e?.textContent??"";
- const editors=all("#prompt-textarea"),editable=editors.length===1?editors[0]:null;
- const composer=editable?.closest("form")||editable?.closest("[data-type='unified-composer']");
- const editorOk=!!editable&&!!composer&&(editable.isContentEditable||editable.tagName==="TEXTAREA");
+ const target=findComposerTargets(document),editable=target.editor,composer=target.composer;
+ const editorOk=!!editable&&!!composer;
  const local=s=>composer?Array.from(composer.querySelectorAll(s)).filter(visible):[];
- const send=local("button[data-testid='send-button']");
+ const send=target.send||[];
  // A visible stop control anywhere on the page is positive evidence of
  // generation. A composer replacement must not conceal that evidence.
- const stop=all("button[data-testid='stop-button']");
+ const stop=composerNodes(document,composerStopSelectors);
  const nodes=all("main [data-message-author-role]");
  const turns=nodes.map(e=>({role:e.getAttribute("data-message-author-role"),id:e.getAttribute("data-message-id"),text:text(e)}));
  const lastNode=nodes.at(-1);
@@ -75,7 +113,7 @@ function readPage(document,env){
  const navigationTarget=navigationAllowed?(temporary.length?"/?temporary-chat=true":"/"):null;
  const login=all("a[href*='/auth/login'],button[data-testid='login-button']").length>0;
  const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress']").length>0;
- const pageProblem=login?"login":editors.length===0?"editor-missing":editors.length!==1?"editor-ambiguous":!editorOk?"composer-unrecognized":null;
+ const pageProblem=login?"login":target.problem;
  return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:ordinary||scoped?route.replace(/\/$/,""):null,composerKey:editorOk?env.identity(editable):null,
   pageProblem,navigationAllowed,navigationTarget,
   composerKnown:editorOk,pageLoaded:document.readyState==="complete"&&!!document.querySelector("main"),
@@ -89,4 +127,4 @@ function readPage(document,env){
   // authorize retries. Explicit recovery evidence is a separate future adapter.
   serviceAvailable:false,submitRejected:false,navigationRejected:false,guardToken:env.guardToken};
 }
-if(typeof module!=="undefined")module.exports={classifyPage,readPage};
+if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets};
