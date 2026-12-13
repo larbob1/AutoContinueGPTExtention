@@ -56,7 +56,12 @@ function decide(state, obs, now) {
   }
   if(state.phase==="response"){
     if(obs.responseComplete===true&&obs.busy===false)return reset("response completed",{...idle,recoveryAttempts:0});
-    if(now>=state.deadline)return recover("response deadline exceeded");
+    if(now>=state.deadline){
+      // An elapsed deadline is an incident, not evidence that an actively
+      // generating or unknown-state response should be discarded.
+      if(obs.busy!==false)return reset("Response deadline exceeded; generation still active or uncertain");
+      return recover("response deadline exceeded; confirmed idle");
+    }
     return reset("response pending");
   }
   if(state.phase==="prepare"){

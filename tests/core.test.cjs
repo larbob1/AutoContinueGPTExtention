@@ -49,7 +49,10 @@ function runTests(decide,TIMING){
  const f2=d(retried.state,failure,10000);
  check("second confirmed failure recovers",d(f2.state,failure,15000).action==="new-chat");
  check("uncertain send deadline recovers without duplicate",d(sent.state,{},sent.state.deadline).action==="new-chat");
- check("response deadline recovers",d(accepted.state,{busy:true},accepted.state.deadline).action==="new-chat");
+ check("response deadline does not discard active generation",d(accepted.state,{busy:true},accepted.state.deadline).action==="wait");
+ check("response deadline does not discard unknown generation",d(accepted.state,{busy:undefined},accepted.state.deadline).action==="wait");
+ check("response deadline recovers only when confirmed idle",d(accepted.state,{busy:false},accepted.state.deadline).action==="new-chat");
+ check("long generation continues beyond deadline",d(accepted.state,{busy:true},accepted.state.deadline+600000).state.phase==="response");
  check("completed response wins over deadline",d(accepted.state,{responseComplete:true},accepted.state.deadline).state.phase==="idle");
  const full=d({}, {contextFull:true});
  check("context limit must settle",full.action==="wait");
