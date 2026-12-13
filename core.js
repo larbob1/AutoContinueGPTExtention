@@ -16,6 +16,7 @@ function decide(state, obs, now) {
   }
   function recover(reason){
     if(!configured||!obs.pageId)return reset("configure prompts and confirm page before recovery");
+    if(obs.navigationAllowed===false)return reset("Automatic new chat unavailable in this conversation mode; review manually");
     const previous=Number.isSafeInteger(state.recoveryAttempts)&&state.recoveryAttempts>=0?state.recoveryAttempts:0;
     const attempts=Math.min(previous+1,t.recoveryBackoffMs.length);
     const delay=t.recoveryBackoffMs[attempts-1];
@@ -28,7 +29,16 @@ function decide(state, obs, now) {
     return reset("service available; cooldown",{serviceHold:false,cooldownUntil:now+t.serviceCooldownMs});
   }
   if(now<(state.cooldownUntil||0))return reset("service cooldown");
-  if(obs.online!==true||obs.supported!==true||obs.authenticated!==true||!obs.pageId)return reset("browser or service unavailable");
+  if(obs.online!==true)return reset("Browser offline or network status unknown");
+  if(obs.supported!==true)return reset("Unsupported ChatGPT page; open a supported conversation");
+  if(obs.authenticated!==true){
+    if(obs.pageProblem==="login")return reset("ChatGPT sign-in required");
+    if(obs.pageProblem==="editor-missing")return reset("ChatGPT message editor not found");
+    if(obs.pageProblem==="editor-ambiguous")return reset("Multiple visible message editors; waiting for one");
+    if(obs.pageProblem==="composer-unrecognized")return reset("Message editor found, but composer structure is unrecognized");
+    return reset("ChatGPT session or composer unavailable");
+  }
+  if(!obs.pageId)return reset("ChatGPT page identity unavailable");
   if(obs.manualInteraction||obs.attachment||(obs.draft&&!obs.ownedDraft&&!state.replaceDraft))return reset("user activity or draft protected");
   if(!configured)return reset("configure both prompts");
   if(state.phase==="recover"){

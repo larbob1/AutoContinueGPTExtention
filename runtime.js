@@ -5,7 +5,7 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
  const current=g=>!stopped&&generation===g;
  const only=s=>Object.fromEntries(Object.entries(s).filter(([k])=>!["enabled","startingPrompt","repeatingPrompt","replaceDraft"].includes(k)));
  const canonical=s=>JSON.stringify(Object.keys(s||{}).sort().map(k=>[k,s[k]]));
- const fields=["guardToken","pageId","readyKey","composerKey","online","supported","authenticated","busy","ready","blank","responseComplete","draft","ownedDraft","exactPrompt","sendReady","newTurn","accepted","definiteSendFailure","sameUnsentDraft","manualInteraction","attachment","contextFull","usageLimited","serviceAvailable","recoveryFailed"];
+ const fields=["guardToken","pageId","navigationAllowed","pageProblem","readyKey","composerKey","online","supported","authenticated","busy","ready","blank","responseComplete","draft","ownedDraft","exactPrompt","sendReady","newTurn","accepted","definiteSendFailure","sameUnsentDraft","manualInteraction","attachment","contextFull","usageLimited","serviceAvailable","recoveryFailed"];
  const guard=o=>JSON.stringify(fields.map(k=>o[k]));
  const knownActions=new Set(["insert-start","insert-repeat","send-start","send-repeat","retry-send","new-chat"]);
  const actionLabel=a=>knownActions.has(a)?a:"unknown action";

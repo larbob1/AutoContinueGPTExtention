@@ -31,6 +31,7 @@ function classifyPage(raw,prior,operation={}){
  const ready=supported&&authenticated&&online&&raw.pageLoaded===true&&raw.composerKnown===true&&known&&!raw.error&&raw.usageLimited===false;
  return {online,supported,authenticated,pageId:raw.pageId,conversationKey:raw.conversationKey,composerKey:raw.composerKey,
   ready,readyKey:blank?"blank":finished?last.id:null,busy,blank,responseComplete:!!finished,
+  pageProblem:raw.pageProblem,navigationAllowed:raw.navigationAllowed,
   draft:typeof raw.draftText==="string"&&raw.draftText.length>0,ownedDraft:owned,exactPrompt:exact,sendReady:raw.sendEnabled===true,
   accepted:!!accepted,definiteSendFailure:!!failure,sameUnsentDraft:!!failure,newTurn:known&&operation.baselineKnown===true&&((user?.id||null)!==(operation.baselineUserId||null)),
   attachment:raw.attachment!==false,manualInteraction:raw.manualInteraction===true,contextFull:raw.contextFull===true,usageLimited:raw.usageLimited===true,
@@ -43,9 +44,8 @@ function readPage(document,env){
  const q=s=>Array.from(document.querySelectorAll(s));
  const visible=e=>!!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']");
  const all=s=>q(s).filter(visible);
- const unique=s=>{const a=all(s);return a.length===1?a[0]:null};
  const text=e=>e?.innerText??e?.textContent??"";
- const editable=unique("#prompt-textarea");
+ const editors=all("#prompt-textarea"),editable=editors.length===1?editors[0]:null;
  const composer=editable?.closest("form")||editable?.closest("[data-type='unified-composer']");
  const editorOk=!!editable&&!!composer&&(editable.isContentEditable||editable.tagName==="TEXTAREA");
  const local=s=>composer?Array.from(composer.querySelectorAll(s)).filter(visible):[];
@@ -64,10 +64,20 @@ function readPage(document,env){
  const alerts=all("[role='alert'],[data-testid='error-message']").filter(e=>!e.closest("[data-message-author-role],#prompt-textarea")).map(e=>text(e).trim());
  const usage=alerts.some(t=>/^(?:you(?:'|’)ve (?:reached|hit) (?:your |the )?(?:usage|message|rate|(?:free|plus|pro|go) plan) limit|too many requests|usage limit (?:reached|exceeded)|rate limit (?:reached|exceeded))/i.test(t));
  const full=alerts.some(t=>/^(?:this conversation (?:has reached|is at) (?:its |the )?(?:maximum|limit)|you(?:'|’)ve reached the maximum length for this conversation)/i.test(t));
- const route=env.pathname, supported=route==="/"||/^\/c\/[^/]+\/?$/.test(route);
+ const route=env.pathname, ordinary=/^\/c\/[^/]+\/?$/.test(route), scoped=/^\/g\/g-[A-Za-z0-9_-]+\/c\/[A-Za-z0-9_-]+\/?$/.test(route);
+ const supported=route==="/"||ordinary||scoped;
+ const params=new URLSearchParams(env.search||"");
+ const temporary=params.getAll("temporary-chat");
+ // Never roll a scoped conversation into an unrelated ordinary chat, or
+ // discard an ambiguous Temporary Chat setting. Existing scoped chats
+ // may continue only with the same strict composer and turn evidence.
+ const navigationAllowed=(route==="/"||ordinary)&&(temporary.length===0||temporary.length===1&&temporary[0]==="true");
+ const navigationTarget=navigationAllowed?(temporary.length?"/?temporary-chat=true":"/"):null;
  const login=all("a[href*='/auth/login'],button[data-testid='login-button']").length>0;
  const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress']").length>0;
- return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:/^\/c\/[^/]+\/?$/.test(route)?route.replace(/\/$/,""):null,composerKey:editorOk?env.identity(editable):null,
+ const pageProblem=login?"login":editors.length===0?"editor-missing":editors.length!==1?"editor-ambiguous":!editorOk?"composer-unrecognized":null;
+ return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:ordinary||scoped?route.replace(/\/$/,""):null,composerKey:editorOk?env.identity(editable):null,
+  pageProblem,navigationAllowed,navigationTarget,
   composerKnown:editorOk,pageLoaded:document.readyState==="complete"&&!!document.querySelector("main"),
   turnsKnown:!!document.querySelector("main")&&knownTurns&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
   generating:stop.length>0?true:editorOk&&stop.length===0&&completion?false:editorOk&&route==="/"&&turns.length===0?false:undefined,

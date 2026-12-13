@@ -6,7 +6,7 @@
  const documentId=crypto.randomUUID(),identities=new WeakMap();
  let sequence=0,manualUntil=0,suspended=false,timer=null,loopGeneration=0,controller,panel;
  const identity=e=>{if(!identities.has(e))identities.set(e,documentId+":"+(++sequence));return identities.get(e)};
- const read=()=>readPage(document,{pathname:location.pathname,online:navigator.onLine,
+ const read=()=>readPage(document,{pathname:location.pathname,search:location.search,online:navigator.onLine,
   pageId:documentId+":"+location.pathname,documentId,identity,manualInteraction:suspended||Date.now()<manualUntil});
  const inputScope=createInputScope();
  const store=createStateTransport({send:m=>browser.runtime.sendMessage(m)});

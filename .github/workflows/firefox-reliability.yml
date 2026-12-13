@@ -1,9 +1,9 @@
 name: Firefox reliability checks
 on:
   push:
-    branches: [rewrite/firefox-only]
+    branches: [main]
   pull_request:
-    branches: [rewrite/firefox-only]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
