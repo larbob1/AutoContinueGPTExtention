@@ -33,3 +33,7 @@ Stop disables the current run and revokes its active lease. It does not erase sa
 ## Before distribution
 
 Confirm the applicable Mozilla data collection and transmission declarations for the final build, including user-initiated prompt submissions through the host page. Do not interpret the absence of developer telemetry as an automatic determination of the correct declaration. Confirm the final privacy disclosure, extension identity, licensing and signing with the owner. This document does not establish compliance or replace Mozilla review.
+
+## Fix-branch interface update (unvalidated)
+
+The browser-owned toolbar Stop action adds no permissions or external transmission. It can ask the background bridge to disable the current supported tab when the content panel is unavailable. The in-page panel uses an open shadow root; page scripts may be able to inspect or modify DOM-held values. Rejecting synthetic click events reduces one class of unwanted actions but is not a complete security boundary. Do not store secrets in prompts. Full panel isolation remains a release concern.
