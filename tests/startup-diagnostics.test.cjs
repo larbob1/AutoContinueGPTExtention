@@ -5,7 +5,7 @@ const {createContentController}=require("../content-controller.js");
 async function tests(installBackgroundTransport,createStateTransport,createFirefoxBridge,createContentController){
  const R=[],check=(n,v)=>{if(!v)throw Error(n);R.push(n)};
  let listener,events={addListener:f=>{listener=f},removeListener(){}},logs=[];
- let fail="read";const api={sessions:{async getTabValue(){if(fail==="read")throw Error("private detail");return undefined},async setTabValue(){if(fail==="write")throw Error("private detail")}},storage:{session:{get:async()=>({}),set:async()=>{}}},runtime:{onMessage:events},tabs:{onRemoved:{addListener(){},removeListener(){}}}};
+ let fail="read",savedIdentity;const api={sessions:{async getTabValue(){if(fail==="read")throw Error("private detail");return savedIdentity},async setTabValue(_tab,_key,value){if(fail==="write")throw Error("private detail");savedIdentity=value}},storage:{session:{get:async()=>({}),set:async()=>{}}},runtime:{onMessage:events},tabs:{onRemoved:{addListener(){},removeListener(){}}}};
  const record={enabled:false,revision:0,settings:{startingPrompt:"",repeatingPrompt:"next",replaceDraft:false}};
  const store={read:async()=>record,listPresets:async()=>({items:[],revision:0})};
  const bridge=createFirefoxBridge({api,store,makeId:()=>"tab-one"});

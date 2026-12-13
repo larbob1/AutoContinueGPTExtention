@@ -2,7 +2,7 @@
 function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,maxQueueAgeMs=6000,readDeadline=task=>task()}){
  const key="autocontinue-tab-identity-v1",prefix="autocontinue-live-lease-v1:";
  const claims=new Map(),blocked=new Set(),stopVersions=new Map(),pendingStops=new Map(),pendingCommands=new Map();
- const closedTabs=new Set(),pendingRemovals=new Map(),pendingCancels=new Map();
+ const closedTabs=new Set(),pendingRemovals=new Map(),pendingCancels=new Map(),pendingIdentities=new Map();
  let libraryQueue=Promise.resolve();
  const tabQueues=new Map();
  function serial(tab,fn){
@@ -43,11 +43,19 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
   // asynchronous identity write. No await separates the check and claim.
   // The tab lane retains uncertain mutations; unrelated tabs need not wait.
   if(!valid(id)||(claims.has(id)&&claims.get(id)!==tabId)||(token&&token.tabId!==tabId)){
-   id=makeId();if(!valid(id)||claims.has(id))throw Error("Invalid or conflicting generated identity");
-   claims.set(id,tabId);
-   // Retain the claim even on rejection: the write may have taken effect.
+   const reserved=pendingIdentities.get(tabId);
+   if(reserved!==undefined){
+    if(claims.get(reserved)!==tabId)throw Error("Identity reservation lost");
+    id=reserved;
+   }else{
+    id=makeId();if(!valid(id)||claims.has(id))throw Error("Invalid or conflicting generated identity");
+    claims.set(id,tabId);pendingIdentities.set(tabId,id);
+   }
+   // A rejected write may have taken effect. Retry only the original
+   // reservation for this tab rather than accumulating fresh claims.
    await checked("TAB_ID_WRITE",()=>api.sessions.setTabValue(tabId,key,id));
   }else claims.set(id,tabId);
+  pendingIdentities.delete(tabId);
   return {id,tabId};
  }
  async function safeRead(id,tabId){
@@ -188,7 +196,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
     try{await putLive(id,null)}finally{await store.stop(id);cancelWaiting(id)}
     claims.delete(id);
    }
-   pendingStops.delete(tabId);stopVersions.delete(tabId);
+   pendingIdentities.delete(tabId);pendingStops.delete(tabId);stopVersions.delete(tabId);
   });
   pendingRemovals.set(tabId,job);
   const release=()=>{if(pendingRemovals.get(tabId)===job)pendingRemovals.delete(tabId)};

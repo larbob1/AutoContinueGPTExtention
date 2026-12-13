@@ -47,3 +47,7 @@ The per-tab command lane is released while the shared scheduler owns a pending r
 
 ### Identity write isolation
 Identity admission now uses a synchronous check-and-claim before asynchronous per-tab persistence, preserving duplicate exclusion without a global identity write lock. 10 integrated assertions passed; real browser validation is pending. Globally blocked browser APIs and background loss during uncertain writes remain open risks.
+
+
+### Startup recovery regression (run 49060523726)
+Startup diagnostics failed after identity isolation because an unsuccessful write left a reserved claim that a retry could reject. The fix retains and reuses the original per-tab pending identity, including uncertain acknowledgements, with duplicate exclusion preserved. The mock now retains the successfully written identity without changing assertions. 18 new assertions and all seven existing startup diagnostic assertions passed in targeted execution. Full CI pending.
