@@ -242,15 +242,14 @@ function readPage(document,env){
  const hasAnswer=!!(knownTurns&&last?.role==="assistant"&&last.text.trim()&&turns.slice(0,-1).some(t=>t.role==="user"));
  const marker=hasAnswer&&!!last.container&&Array.from(last.container.querySelectorAll(completionControls)).some(visible);
  const main=!!document.querySelector("main"),loaded=document.readyState!=="loading"&&main;
- const generating=stop.length>0||streaming.length>0;
+ // Some layouts indicate work on the composer or the latest turn
+ // rather than exposing a conventional Stop button. A positive busy
+ // attribute must override all completion evidence.
+ const explicitBusy=[composer,editable,last?.container].some(e=>e?.getAttribute("aria-busy")==="true");
+ const generating=stop.length>0||streaming.length>0||explicitBusy;
  // Send (even disabled for an empty draft) or an idle voice control is
  // positive composer-mode evidence. Require unchanged answer text and
  // identity for three seconds, and reset on any active-generation signal.
- const idleControl=send.length===1||!!composer&&composerNodes(composer,idleComposerSelectors).length===1;
- const fallbackEligible=loaded&&editorOk&&hasAnswer&&!generating&&idleControl;
- const stableIdle=typeof env.completionTracker==="function"&&env.completionTracker(fallbackEligible?JSON.stringify([env.pageId,last.id,last.text]):null);
- const completion=!!(hasAnswer&&!generating&&(marker||stableIdle));
- const readinessProblem=!loaded?"page-loading":generating?"generating":!knownTurns?"turn-identity":!turns.length&&env.pathname!=="/"?"turns-missing":turns.length&&last?.role!=="assistant"?"awaiting-assistant":turns.length&&!completion?(fallbackEligible?"completion-settling":"completion-marker"):null;
  const alerts=all("[role='alert'],[data-testid='error-message']").filter(e=>!e.closest("[data-message-author-role],#prompt-textarea")).map(e=>text(e).trim());
  // Only an explicit non-delivery statement inside the composer can be a
  // candidate. Generic errors (including "Failed to send"), stale notices,
@@ -274,7 +273,20 @@ function readPage(document,env){
  const login=all("a[href*='/auth/login'],button[data-testid='login-button']").length>0;
  const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress'],[aria-label*='remove attachment' i],[aria-label*='remove file' i],[data-attachment-id]").some(attachmentEvidence);
  const pageProblem=login?"login":target.problem;
- return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:ordinary||scoped?route.replace(/\/$/,""):null,composerKey:editorOk?env.identity(editable):null,
+ const error=alerts.some(t=>/^(?:something went wrong|network error|failed to send)/i.test(t));
+ const composerKey=editorOk?env.identity(editable):null;
+ const idleControl=send.length===1||!!composer&&composerNodes(composer,idleComposerSelectors).filter(composerInteractiveVisible).length===1;
+ // The live adapter always supplies the tracker. Settle even when feedback
+ // controls are already rendered; they may appear before streaming ends.
+ // Reset on any interruption, editor replacement or answer/user change.
+ const eligible=loaded&&editorOk&&hasAnswer&&!generating&&(marker||idleControl)&&
+  supported&&!login&&env.online===true&&env.manualInteraction!==true&&!attachments&&!usage&&!error;
+ const track=typeof env.completionTracker==="function"?env.completionTracker:null;
+ const latestUser=turns.findLast(t=>t.role==="user");
+ const stable=track?track(eligible?JSON.stringify([env.pageId,composerKey,latestUser?.id,last.id,last.text]):null):false;
+ const completion=!!(eligible&&(track?stable:marker));
+ const readinessProblem=!loaded?"page-loading":generating?"generating":!knownTurns?"turn-identity":!turns.length&&env.pathname!=="/"?"turns-missing":turns.length&&last?.role!=="assistant"?"awaiting-assistant":turns.length&&!completion?(eligible?"completion-settling":"completion-marker"):null;
+ return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:ordinary||scoped?route.replace(/\/$/,""):null,composerKey,
   pageProblem,navigationAllowed,navigationTarget,
   composerKnown:editorOk,pageLoaded:loaded,readinessProblem,
   turnsKnown:main&&knownTurns&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
@@ -282,7 +294,7 @@ function readPage(document,env){
   completionMarker:completion,draftText:editorOk?readComposerDraft(editable):null,
   sendEnabled:send.length===1&&!send[0].disabled&&send[0].getAttribute("aria-disabled")!=="true",
   attachment:editorOk?attachments:undefined,manualInteraction:env.manualInteraction===true,
-  usageLimited:usage,contextFull:full,error:alerts.some(t=>/^(?:something went wrong|network error|failed to send)/i.test(t)),
+  usageLimited:usage,contextFull:full,error,
   // Unknown banners, unconfirmed service restoration and generic errors do not
   // authorize retries. Explicit recovery evidence is a separate future adapter.
   serviceAvailable:false,submitRejected:false,navigationRejected:false,sendRejectionKeys,guardToken:env.guardToken};
