@@ -20,6 +20,7 @@ const editor=document.querySelector("#prompt-textarea"),button=document.querySel
 const draft=()=>editor.tagName==="TEXTAREA"?editor.value:editor.innerText;
 const clearDraft=()=>{if(editor.tagName==="TEXTAREA")editor.value="";else editor.textContent=""};
 let n=0,busy=false;
+window.fixtureDocumentId=crypto.randomUUID();
 window.sent=[];
 editor.addEventListener("input",()=>{button.disabled=busy||!draft()});
 function turn(role,text,id){
@@ -30,13 +31,13 @@ function turn(role,text,id){
 button.addEventListener("click",()=>{
  if(busy||!draft())return;
  const prompt=draft();window.sent.push(prompt);n++;
- turn("user",prompt,"u"+n);clearDraft();busy=true;
+ turn("user",prompt,window.fixtureDocumentId+":u"+n);clearDraft();busy=true;
  button.dataset.testid="stop-button";button.textContent="Stop";button.disabled=false;
  const relocated=faults&&n===1;
  if(relocated)document.querySelector("main").append(button);
  if(location.pathname==="/")history.replaceState({},"","/c/fixture");
  setTimeout(()=>{
-  const a=turn("assistant","Synthetic completed response "+n,"a"+n);
+  const a=turn("assistant","Synthetic completed response "+n,window.fixtureDocumentId+":a"+n);
   const copy=document.createElement("button");copy.type="button";copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
   busy=false;button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();
   if(relocated)document.querySelector("form").append(button);

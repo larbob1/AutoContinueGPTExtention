@@ -5,6 +5,7 @@ source and permissions are never modified, and no ChatGPT account is used.
 """
 import json
 import argparse
+import re
 import shutil
 import tempfile
 import threading
@@ -33,7 +34,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(FIXTURE)
 
 
-def build_fixture_extension(directory):
+def build_fixture_extension(directory, navigation_origin=None):
     manifest = json.loads((ROOT / "manifest.json").read_text())
     names = set(manifest["background"]["scripts"])
     for item in manifest["content_scripts"]:
@@ -52,6 +53,16 @@ def build_fixture_extension(directory):
     end = source.index("\n", start)
     source = source[:start] + ' const allowed=url=>typeof url==="string"&&/^http:\\/\\/127\\.0\\.0\\.1:\\d+\\//.test(url);' + source[end:]
     bridge.write_text(source)
+    if navigation_origin is not None:
+        if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", navigation_origin):
+            raise ValueError("Navigation test origin must be loopback")
+        action_file = build / "page-actions.js"
+        source = action_file.read_text()
+        original = '["https://chatgpt.com","https://chat.openai.com"].includes(window.location.origin)'
+        if source.count(original) != 1:
+            raise AssertionError("Navigation origin guard changed")
+        source = source.replace(original, json.dumps([navigation_origin]) + ".includes(window.location.origin)")
+        action_file.write_text(source)
     (build / "manifest.json").write_text(json.dumps(manifest))
     archive = directory / "fixture.xpi"
     with zipfile.ZipFile(archive, "w") as out:

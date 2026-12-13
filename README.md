@@ -126,3 +126,6 @@ The observer now detects visible generation Stop controls anywhere in the page, 
 
 ## Real Firefox fault-injection gate
 The command-admission changes passed all four jobs in run 49048593310. A fifth isolated browser job now injects temporary missing composer, attachment, hidden Send, a relocated generation Stop with delayed completion, and a synthetic usage-limit banner. It asserts no premature submissions, no partial-response count, successful continuation when ordinary interface obstacles are removed, and continued respect for a usage hold when its banner merely disappears. No service restrictions are bypassed and no production extension code or permissions were changed. New browser test results pending.
+
+## Full-document navigation fixture
+A sixth CI job exercises the existing explicit conversation-end navigation path and stopped-state/settings retention after a full-document navigation. The disposable extension builder optionally replaces the production navigation origin guard with an exact validated loopback origin; production sources and host permissions are unchanged. Synthetic message IDs now include a document UUID to model independent conversations accurately. This test does not simulate service restriction clearance, remove a usage hold, or prove acceptance across a full-document starter redirect. Browser results are pending.
