@@ -10,7 +10,7 @@
   </form>
 </main>
 <script>
-const mode=new URLSearchParams(location.search).get("editor");
+const params=new URLSearchParams(location.search),mode=params.get("editor"),faults=params.get("faults")==="1";
 if(mode==="contenteditable"){
  const old=document.querySelector("#prompt-textarea"),editor=document.createElement("div");
  editor.id=old.id;editor.contentEditable="true";editor.setAttribute("role","textbox");
@@ -32,11 +32,14 @@ button.addEventListener("click",()=>{
  const prompt=draft();window.sent.push(prompt);n++;
  turn("user",prompt,"u"+n);clearDraft();busy=true;
  button.dataset.testid="stop-button";button.textContent="Stop";button.disabled=false;
+ const relocated=faults&&n===1;
+ if(relocated)document.querySelector("main").append(button);
  if(location.pathname==="/")history.replaceState({},"","/c/fixture");
  setTimeout(()=>{
   const a=turn("assistant","Synthetic completed response "+n,"a"+n);
   const copy=document.createElement("button");copy.type="button";copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
   busy=false;button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();
- },400);
+  if(relocated)document.querySelector("form").append(button);
+ },relocated?12000:400);
 });
 </script>
