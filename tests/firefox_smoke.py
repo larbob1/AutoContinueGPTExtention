@@ -94,7 +94,7 @@ browser.runtime.onMessage.addListener((message,sender)=>{
   browser.tabs.query({url:["http://127.0.0.1/*"]})
  ]).then(([stored,alarm,tabs])=>{
   const state=stored.status==="fulfilled"?stored.value[key]:null;
-  return {monitor:state?{sequence:state.lastSequence,lastClock:state.lastClock,critical:state.criticalRecorded}:null,
+  return {monitor:state?{sequence:state.lastSequence,lastClock:state.lastClock,lastProgressAt:state.lastProgressAt,startedAt:state.startedAt,critical:state.criticalRecorded}:null,
    storageReadable:stored.status==="fulfilled",
    alarmScheduled:alarm.status==="fulfilled"&&!!alarm.value,
    tabDiscovered:tabs.status==="fulfilled"&&tabs.value.some(t=>t.id===sender.tab.id)};

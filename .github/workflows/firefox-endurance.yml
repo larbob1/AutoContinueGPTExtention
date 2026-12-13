@@ -1,0 +1,22 @@
+name: Firefox offline endurance
+on:
+  push:
+    branches: [rewrite/firefox-only]
+    paths:
+      - 'tests/firefox_endurance.py'
+      - '.github/workflows/firefox-endurance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  endurance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: firefox --version && geckodriver --version
+      - run: python -m pip install selenium==4.27.1
+      - run: python tests/firefox_endurance.py
