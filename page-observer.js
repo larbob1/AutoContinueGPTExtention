@@ -28,6 +28,14 @@ function classifyPage(raw,prior,operation={}){
  const candidate=known&&operation.baselineKnown===true?submissionCandidate(turns,operation.baselineUserId,operation.baselineAssistantId):null;
  const matching=known&&operation.submitted===true&&!!user&&candidate?.role==="user"&&candidate.id===user.id&&user.id!==operation.baselineUserId&&user.text===expected&&operation.pageId===raw.pageId;
  const accepted=matching&&raw.draftText==="";
+ // Distinguish actual send failures from observation failures without
+ // exposing conversation text, prompts, URLs or message identifiers.
+ const submissionProblem=accepted?null:!operation.submitted?"attempt-unobserved":
+  !known?"turns-unavailable":operation.pageId!==raw.pageId?"page-changed":
+  !operation.baselineKnown?"baseline-unavailable":!candidate?
+   ((user?.id||null)===(operation.baselineUserId||null)?"no-new-user":"baseline-changed"):
+  candidate.role!=="user"||candidate.id!==user?.id?"intervening-turn":
+  user.text!==expected?"text-mismatch":raw.draftText!==""?"composer-not-empty":"unconfirmed";
  // Deliberately do not infer a failed send from an empty composer, a generic
  // network notice, or elapsed time. Need a scoped rejection of this submission.
  const failure=known&&operation.submitted===true&&operation.baselineKnown===true&&owned&&raw.submitRejected===true&&raw.pageId===operation.pageId&&((user?.id||null)===(operation.baselineUserId||null))&&busy===false;
@@ -36,7 +44,7 @@ function classifyPage(raw,prior,operation={}){
   ready,readyKey:blank?"blank":finished?last.id:null,busy,blank,responseComplete:!!finished,
   pageProblem:raw.pageProblem,navigationAllowed:raw.navigationAllowed,readinessProblem:raw.error?"service-error":raw.readinessProblem,
   draft:typeof raw.draftText==="string"&&raw.draftText.length>0,ownedDraft:owned,exactPrompt:exact,sendReady:raw.sendEnabled===true,
-  accepted:!!accepted,definiteSendFailure:!!failure,sameUnsentDraft:!!failure,newTurn:known&&operation.baselineKnown===true&&((user?.id||null)!==(operation.baselineUserId||null)),
+  accepted:!!accepted,submissionProblem,definiteSendFailure:!!failure,sameUnsentDraft:!!failure,newTurn:known&&operation.baselineKnown===true&&((user?.id||null)!==(operation.baselineUserId||null)),
   attachment:raw.attachment!==false,manualInteraction:raw.manualInteraction===true,contextFull:raw.contextFull===true,usageLimited:raw.usageLimited===true,
   serviceAvailable:raw.serviceAvailable===true&&raw.usageLimited===false, recoveryFailed:raw.navigationRejected===true,
   // Adapter uses monotonic guard revision derived from relevant DOM changes.

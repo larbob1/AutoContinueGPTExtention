@@ -64,7 +64,18 @@ function decide(state, obs, now) {
       });
     }
     if(now>=state.deadline&&obs.busy===false)return recover("submission uncertain; do not duplicate");
-    return reset("submission verification");
+    const verificationMessages={
+      "attempt-unobserved":"Submission verification: click evidence unavailable",
+      "turns-unavailable":"Submission verification: conversation turns unavailable",
+      "page-changed":"Submission verification: page changed",
+      "baseline-unavailable":"Submission verification: previous turn evidence unavailable",
+      "no-new-user":"Submission verification: no new user message detected",
+      "baseline-changed":"Submission verification: previous turn identity changed",
+      "intervening-turn":"Submission verification: unexpected user message",
+      "text-mismatch":"Submission verification: new message text does not match prompt",
+      "composer-not-empty":"Submission verification: matching message found, composer not empty"
+    };
+    return reset(verificationMessages[obs.submissionProblem]||"submission verification");
   }
   if(state.phase==="response"){
     if(obs.responseComplete===true&&obs.busy===false)return reset("response completed",{...idle,recoveryAttempts:0});

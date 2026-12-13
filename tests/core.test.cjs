@@ -41,6 +41,8 @@ function runTests(decide,TIMING){
  check("preparation timeout recovers",d(at2.state,{},62000).action==="new-chat");
  check("navigation invalidates pending insertion",d(at2.state,{pageId:"b"},2200).state.phase==="idle");
  check("verification never repeats ambiguous sends",d(sent.state,{},3200).action==="wait");
+ const unverified=d(sent.state,{submissionProblem:"no-new-user"},3200);
+ check("verification reports no new user without retrying",unverified.action==="wait"&&unverified.reason.includes("no new user message"));
  const accepted=d(sent.state,{accepted:true},4000);
  check("confirmed acceptance starts response deadline",accepted.state.phase==="response"&&accepted.state.deadline===T+4000);
  const failure={definiteSendFailure:true,sameUnsentDraft:true,ownedDraft:true,draft:true,sendReady:true,newTurn:false};

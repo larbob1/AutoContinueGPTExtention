@@ -8,6 +8,11 @@ function tests(classifyPage){
  const op={pageId:"p",composerKey:"e",submitted:true,baselineKnown:true,baselineUserId:"u",baselineAssistantId:"a"};
  const observed=(turns,o=op)=>classifyPage({...raw,turns},prior,o);
  check("adjacent repeat accepted",observed([u,a,n,b]).accepted);
+ check("no new user distinguished",observed([u,a]).submissionProblem==="no-new-user");
+ check("changed baseline distinguished",observed([u,{...a,id:"replacement"},n,b]).submissionProblem==="baseline-changed");
+ check("different prompt distinguished",observed([u,a,{...n,text:"different"},b]).submissionProblem==="text-mismatch");
+ check("unobserved click distinguished",observed([u,a,n,b],{...op,submitted:false}).submissionProblem==="attempt-unobserved");
+ check("matching turn and nonempty composer distinguished",classifyPage({...raw,turns:[u,a,n,b],draftText:"next"},prior,op).submissionProblem==="composer-not-empty");
  const earlier={role:"assistant",id:"earlier",text:"Intermediate assistant message"};
  check("multiple assistant messages before baseline accepted",observed([u,earlier,a,n,b]).accepted);
  check("intervening user before baseline assistant rejected",!observed([u,{...u,id:"other"},a,n,b]).accepted);
