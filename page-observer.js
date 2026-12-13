@@ -240,12 +240,12 @@ function readPage(document,env){
  const knownTurns=turns.every(t=>["user","assistant"].includes(t.role)&&typeof t.id==="string"&&t.id.length>0)&&new Set(turns.map(t=>t.id)).size===turns.length;
  const completionControls="button[data-testid='copy-turn-action-button'],button[data-testid='good-response-turn-action-button'],button[data-testid='bad-response-turn-action-button'],button[data-testid='regenerate-button'],button[aria-label='Copy response' i],button[aria-label='Good response' i],button[aria-label='Bad response' i],button[aria-label='Read aloud' i]";
  const hasAnswer=!!(knownTurns&&last?.role==="assistant"&&last.text.trim()&&turns.slice(0,-1).some(t=>t.role==="user"));
- const marker=hasAnswer&&!!last.container&&Array.from(last.container.querySelectorAll(completionControls)).some(visible);
+ const marker=hasAnswer&&!!last.container&&Array.from(last.container.querySelectorAll(completionControls)).some(composerInteractiveVisible);
  const main=!!document.querySelector("main"),loaded=document.readyState!=="loading"&&main;
  // Some layouts indicate work on the composer or the latest turn
  // rather than exposing a conventional Stop button. A positive busy
  // attribute must override all completion evidence.
- const explicitBusy=[composer,editable,last?.container].some(e=>e?.getAttribute("aria-busy")==="true");
+ const explicitBusy=[composer,editable,last?.container].some(e=>e?.getAttribute?.("aria-busy")==="true");
  const generating=stop.length>0||streaming.length>0||explicitBusy;
  // Send (even disabled for an empty draft) or an idle voice control is
  // positive composer-mode evidence. Require unchanged answer text and
