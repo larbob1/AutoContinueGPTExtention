@@ -214,4 +214,28 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
  }
  return {handle,removed};
 }
-if(typeof module!=="undefined")module.exports={createFirefoxBridge};
+// Browser-owned action events provide the tab identity. This is not a
+// content-message command, and no page or untrusted caller can arm a run.
+function installToolbarStop({api,bridge,deadline=task=>task(),report=()=>{}}){
+ if(!api.action?.onClicked)return;
+ const supported=t=>Number.isInteger(t?.id)&&typeof t.url==="string"&&/^https:\/\/(?:chatgpt\.com|chat\.openai\.com)(?:\/|$)/.test(t.url);
+ async function stop(tab){
+  if(!supported(tab))return false;
+  let current=await deadline(()=>api.tabs.get(tab.id));
+  if(!supported(current)||current.id!==tab.id)return false;
+  try{
+   if(await deadline(()=>api.tabs.sendMessage(tab.id,{channel:"autocontinue:toolbar:v1",type:"stop"},{frameId:0}))===true)return true;
+  }catch{}
+  // If the receiver is absent or its acknowledgement is lost, request the
+  // same authoritative Stop. The bridge joins any still-pending Stop.
+  current=await deadline(()=>api.tabs.get(tab.id));
+  if(!supported(current)||current.id!==tab.id)return false;
+  const stopped=await bridge.handle({type:"stop"},{tab:current,frameId:0,url:current.url});
+  return stopped?.enabled===false;
+ }
+ api.action.onClicked.addListener(tab=>{void stop(tab).then(ok=>{
+  if(!ok)report("Toolbar Stop not confirmed",tab?.id);
+ }).catch(()=>{report("Toolbar Stop not confirmed",tab?.id)})});
+ return stop;
+}
+if(typeof module!=="undefined")module.exports={createFirefoxBridge,installToolbarStop};
