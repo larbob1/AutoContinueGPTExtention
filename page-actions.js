@@ -127,6 +127,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
   if(o.guardToken!==before.guardToken||!o.online||!o.supported||!o.authenticated||
      o.usageLimited||o.manualInteraction||o.attachment||raw.usageLimited!==false)return false;
   if(action==="new-chat"){
+   if(prior.phase==="recover"&&(o.recoveryFailed!==true||prior.recoveryPage!==raw.pageId))return false;
    if(o.navigationAllowed===false)return false;
    if(o.draft&&!o.ownedDraft&&!settings.replaceDraft)return false;
    if(o.busy!==false||!raw.pageLoaded||!raw.pageId)return false;
