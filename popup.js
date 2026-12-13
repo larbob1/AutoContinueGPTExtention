@@ -1,15 +1,15 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const initial = $('initial'), repeat = $('repeat'), replace = $('replace'), name = $('name'), picker = $('presets');
-const defaults = () => ({startingPrompt:'', repeatingPrompt:"great let's continue", replaceDraft:false});
+const initial = $('initial'), repeat = $('repeat'), replace = $('replace'), rollover = $('rollover'), name = $('name'), picker = $('presets');
+const defaults = () => ({startingPrompt:'', repeatingPrompt:"great let's continue", replaceDraft:false,autoRollover:false});
 const key = 'autocontinue:v1:library';
 let tabId, settingsKey, selected='', library={revision:0,items:[]}, edited=false, pending=false, running=false;
 let formVersion=0, settingsWrite=Promise.resolve(), commandVersion=0;
-const values=()=>({startingPrompt:initial.value,repeatingPrompt:repeat.value,replaceDraft:replace.checked});
-function show(s){initial.value=s.startingPrompt??'';repeat.value=s.repeatingPrompt??"great let's continue";replace.checked=s.replaceDraft===true;}
+const values=()=>({startingPrompt:initial.value,repeatingPrompt:repeat.value,replaceDraft:replace.checked,autoRollover:rollover.checked});
+function show(s){initial.value=s.startingPrompt??'';repeat.value=s.repeatingPrompt??"great let's continue";replace.checked=s.replaceDraft===true;rollover.checked=s.autoRollover===true;}
 function notice(s){$('notice').textContent=s;}
 function mark(){edited=true;formVersion++;}
-for(const e of [initial,repeat,replace,name]) e.addEventListener('input',mark);
+for(const e of [initial,repeat,replace,rollover,name]) e.addEventListener('input',mark);
 show(defaults());
 function controls(){$('start').disabled=pending||running;$('stop').disabled=false;}
 controls();
@@ -45,7 +45,7 @@ function saveSettings(s){
 $('start').onclick=async()=>{
  const s=values();if(!s.repeatingPrompt.trim()){notice('Enter a repeating prompt.');return;}
  const version=++commandVersion;pending=true;controls();notice('');
- try{const state=await command({type:'start',initial:s.startingPrompt,repeat:s.repeatingPrompt,replaceDraft:s.replaceDraft});if(version!==commandVersion)return;running=state.running===true;$('status').textContent=state.status;void saveSettings(s).catch(()=>notice('Run started; settings could not be saved.'));}
+ try{const state=await command({type:'start',initial:s.startingPrompt,repeat:s.repeatingPrompt,replaceDraft:s.replaceDraft,autoRollover:s.autoRollover});if(version!==commandVersion)return;running=state.running===true;$('status').textContent=state.status;void saveSettings(s).catch(()=>notice('Run started; settings could not be saved.'));}
  catch(e){if(version===commandVersion)notice(e.message);}
  finally{if(version===commandVersion){pending=false;controls();void update();}}
 };

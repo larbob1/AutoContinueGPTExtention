@@ -6,7 +6,7 @@
 body{width:420px;max-width:calc(100vw - 28px);margin:14px}h1{font-size:19px;margin:0}header{display:flex;justify-content:space-between;align-items:center}small{color:#bbb}label{display:block;font-weight:600;margin:10px 0 4px}textarea,input[type=text],select{width:100%;box-sizing:border-box;font:inherit;padding:9px;background:#181818;border:1px solid #666;border-radius:7px;color:inherit}textarea{resize:vertical;min-height:68px}#initial{min-height:120px}#initial.expanded{min-height:320px}button{font:inherit;font-weight:600;padding:8px 12px;color:inherit;background:#333;border:1px solid #666;border-radius:7px;cursor:pointer}button:disabled{opacity:.5;cursor:default}button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #9cddbd;outline-offset:2px}.row{display:flex;gap:8px;align-items:center;margin:8px 0}.row button{flex:1}.primary{background:#eee;color:#111}.stop{background:#542a2a}.check{display:flex;gap:7px;font-weight:400;align-items:flex-start}#status,#notice{overflow-wrap:anywhere;margin:5px 0}#notice{color:#e3c890;font-size:12px}section{border-top:1px solid #444;margin-top:12px;padding-top:7px}summary{cursor:pointer;font-weight:600}#log{height:90px;font:11px monospace;white-space:pre-wrap}#expand{flex:none;padding:4px 8px;font-size:12px}.labelrow{display:flex;align-items:center;justify-content:space-between}.labelrow label{margin-top:8px}
 </style></head>
 <body>
-<header><h1>AutoContinue</h1><small>0.2.1 • browser popup</small></header>
+<header><h1>AutoContinue</h1><small>0.2.2 • browser popup</small></header>
 <p id="status" role="status">Connecting to this tab…</p><small id="count"></small>
 <div class="row"><button id="start" class="primary">Enable</button><button id="stop" class="stop">Stop</button></div>
 <section><label for="presets">Saved prompts</label><select id="presets"><option value="">Custom prompt</option></select>
@@ -16,6 +16,7 @@ body{width:420px;max-width:calc(100vw - 28px);margin:14px}h1{font-size:19px;marg
 <div class="row"><button id="savePreset">Save prompt</button><button id="deletePreset">Delete</button></div>
 <label for="repeat">Repeating prompt</label><textarea id="repeat" rows="3" placeholder="great let's continue"></textarea>
 <label class="check"><input type="checkbox" id="replace">Replace existing unsent text (attachments remain protected)</label>
+<label class="check"><input type="checkbox" id="rollover">Open a fresh chat at an explicit conversation-length limit (not usage limits)</label>
 <div class="row"><button id="saveSettings">Save chat settings</button><button id="clearSettings">Clear settings</button></div>
 <p id="notice" role="status"></p><small>Enable uses the text currently entered. Edits apply to the next run.</small></section>
 <section><details><summary>Diagnostics</summary><textarea id="log" readonly></textarea><button id="copyLog">Copy log</button></details></section>

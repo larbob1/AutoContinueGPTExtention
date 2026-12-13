@@ -14,6 +14,12 @@ const sendButton = () => {
 const generating = () => !!find('button[data-testid="stop-button"], button[aria-label="Stop generating"], button[aria-label="Stop streaming"], button[aria-label="Stop response"], form[data-chatgpt-composer] button[aria-label="Stop"]');
 const latestReply = () => [...document.querySelectorAll('[data-message-author-role="assistant"]')].at(-1);
 let active = null;
+let recovering = null;
+let commands = 0;
+const recoveryChannel = 'autocontinue:rollover:0.2.2';
+const recoveryRequest = (type, fields = {}) => browser.runtime.sendMessage({channel: recoveryChannel, type, ...fields});
+const lengthNotice = /^(?:this conversation (?:has reached|is at) (?:its |the )?maximum (?:length|context length)|you(?:'|’)ve reached the maximum length for this conversation)/i;
+const fullMessage = 'Conversation full. Open a new chat and Enable.';
 let status = 'Stopped';
 let count = 0;
 let log = [];
@@ -23,10 +29,48 @@ const attachments = () => [...document.querySelectorAll('[data-testid*=file-prev
 function serviceBlock(){
  const alerts=[...document.querySelectorAll('[role=alert],[data-testid=error-message]')].filter(e=>visible(e)&&!e.closest('[data-message-author-role]')).map(e=>(e.innerText||e.textContent||'').trim());
  if(alerts.some(t=>/^(?:too many requests|(?:usage|rate|message) limit (?:reached|exceeded)|you(?:'|’)ve (?:reached|hit) (?:your |the )?(?:usage|message|rate|(?:free|plus|pro|go) plan) limit)/i.test(t)))return 'Usage limit reached. Stop until service is available.';
- if(alerts.some(t=>/^(?:this conversation (?:has reached|is at) (?:its |the )?(?:maximum|limit)|you(?:'|’)ve reached the maximum length for this conversation)/i.test(t)))return 'Conversation full. Open a new chat and Enable.';
+ if(alerts.some(t=>lengthNotice.test(t)))return fullMessage;
+ if(alerts.some(t=>/^(?:this conversation (?:has reached|is at) (?:its |the )?(?:maximum|limit))/i.test(t)))return 'Conversation limit reported. Review manually.';
  return null;
 }
-function canRun(run){if(active!==run)return false;const reason=serviceBlock();if(reason){active=null;report(reason);return false;}return true;}
+function canRun(run){
+  if(active!==run)return false;
+  const reason=serviceBlock();
+  if(reason){
+    active=null;report(reason);
+    if(reason===fullMessage && run.autoRollover && run.recoveryAllowed) void recover(run);
+    return false;
+  }
+  return true;
+}
+function recoveryTarget(){
+  if(!/^\/c\/[^/]+\/?$/.test(location.pathname))return null;
+  if(!location.search)return '/';
+  return location.search==='?temporary-chat=true'?'/?temporary-chat=true':null;
+}
+function recoverySafe(){return serviceBlock()===fullMessage && !!composer() && !generating() && !draft() && !attachments() && !!recoveryTarget();}
+async function recover(run){
+  if(!recoverySafe())return;
+  const target=recoveryTarget(), source=location.href, ticket={token:crypto.randomUUID()};
+  recovering=ticket;report('Conversation length limit; preparing fresh chat');
+  let timer;
+  try{
+    const prepared=await Promise.race([
+      recoveryRequest('prepare',{token:ticket.token,target,initial:run.initial,repeat:run.repeat,replaceDraft:run.replaceDraft,autoRollover:true,count}),
+      new Promise(resolve=>{timer=setTimeout(()=>resolve(false),3000)})
+    ]);
+    if(recovering!==ticket){if(prepared===true)void recoveryRequest('cancel',{token:ticket.token}).catch(()=>{});return;}
+    if(prepared!==true || !recoverySafe() || location.href!==source || recoveryTarget()!==target){
+      recovering=null;report(serviceBlock()||fullMessage);void recoveryRequest('cancel',{token:ticket.token}).catch(()=>{});return;
+    }
+    report('Opening fresh chat');
+    location.assign(target+'#autocontinue-recovery='+ticket.token);
+    // A blocked or cancelled navigation must not strand the popup.
+    setTimeout(()=>{if(recovering===ticket){recovering=null;report(fullMessage);void recoveryRequest('cancel',{token:ticket.token}).catch(()=>{});}},5000);
+  }catch{
+    if(recovering===ticket){recovering=null;report(fullMessage);void recoveryRequest('cancel',{token:ticket.token}).catch(()=>{});}
+  }finally{clearTimeout(timer);}
+}
 
 
 async function wait(run, condition) {
@@ -121,18 +165,36 @@ async function loop(run, initial, repeat) {
     });
     if (active !== run) return;
     count++;
+    run.recoveryAllowed=true;
     prompt = repeat;
   }
 }
 
+function startRun(message, resumed=false){
+  if(active||recovering||typeof message.repeat!=='string'||!message.repeat.trim())return;
+  const initial=typeof message.initial==='string'?message.initial:'';
+  const run={initial,repeat:message.repeat,replaceDraft:message.replaceDraft===true,autoRollover:message.autoRollover===true,recoveryAllowed:!resumed};
+  count=resumed?message.count:0;log=[];active=run;
+  loop(run,initial,run.repeat).catch(error=>{
+    if(active===run){active=null;report('Error: '+error.message);}
+  });
+}
 browser.runtime.onMessage.addListener(message => {
-  if (message.type === 'start' && !active && typeof message.repeat === 'string' && message.repeat.trim()) {
-    const run = {replaceDraft: message.replaceDraft===true};
-    count=0;log=[];active = run;
-    loop(run, message.initial || '', message.repeat).catch(error => {
-      if (active === run) { active = null; report('Error: ' + error.message); }
-    });
+  if(message.type==='start'&&!active&&!recovering){commands++;startRun(message);}
+  if(message.type==='stop'){
+    commands++;active=null;const ticket=recovering;recovering=null;report('Stopped');
+    if(ticket)void recoveryRequest('cancel',{token:ticket.token}).catch(()=>{});
   }
-  if (message.type === 'stop') { active = null; report('Stopped'); }
-  return Promise.resolve({ running: !!active, status, count, log: [...log] });
+  return Promise.resolve({running:!!active||!!recovering,status,count,log:[...log]});
 });
+// A new document starts only after a one-shot handoff from an explicit
+// length-limit recovery in the same tab. Ordinary reloads remain stopped.
+const recoveryHash=/^#autocontinue-recovery=([a-zA-Z0-9-]{1,100})$/.exec(location.hash);
+if(recoveryHash){
+  const destination=location.href;
+  void recoveryRequest('consume',{token:recoveryHash[1]}).then(config=>{
+    if(location.href!==destination)return;
+    history.replaceState(history.state,'',location.pathname+location.search);
+    if(commands===0&&config&&location.pathname==='/'&&!latestReply()&&!document.querySelector('[data-message-author-role="user"]'))startRun(config,true);
+  }).catch(()=>{});
+}
