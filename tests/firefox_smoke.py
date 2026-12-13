@@ -80,8 +80,13 @@ def main():
                 wait = WebDriverWait(driver, 60)
                 def control(name):
                     return driver.find_element(By.ID, "autocontinue-firefox-panel").shadow_root.find_element(By.ID, name)
+                def enabled_control(name):
+                    def locate(_):
+                        element = control(name)
+                        return element if element.is_enabled() else False
+                    return wait.until(locate)
                 try:
-                    wait.until(lambda _: control("starter").is_enabled())
+                    enabled_control("starter")
                 except TimeoutException:
                     diagnostic = driver.execute_script("""
                         const host = document.getElementById('autocontinue-firefox-panel');
@@ -105,12 +110,21 @@ def main():
                 repeat = control("repeat")
                 repeat.clear()
                 repeat.send_keys("Offline repeat prompt")
-                wait.until(lambda _: control("save-settings").is_enabled()).click()
-                wait.until(lambda _: control("enable").is_enabled()).click()
-                wait.until(lambda _: driver.execute_script("return window.sent.length >= 2"))
+                enabled_control("save-settings").click()
+                enabled_control("enable").click()
+                try:
+                    wait.until(lambda _: driver.execute_script("return window.sent.length >= 2"))
+                except TimeoutException:
+                    print("Submission diagnostic:", json.dumps(driver.execute_script("""
+                        const root = document.getElementById('autocontinue-firefox-panel')?.shadowRoot;
+                        return {sent: window.sent, status: root?.getElementById('status')?.textContent,
+                            log: root?.getElementById('log')?.value,
+                            draft: document.querySelector('#prompt-textarea')?.value};
+                    """)), flush=True)
+                    raise
                 assert driver.execute_script("return window.sent.slice(0,2)") == [
                     "Offline starting prompt", "Offline repeat prompt"]
-                wait.until(lambda _: control("stop").is_enabled()).click()
+                enabled_control("stop").click()
                 wait.until(lambda _: not control("stop").is_enabled())
                 count = driver.execute_script("return window.sent.length")
                 time.sleep(12)

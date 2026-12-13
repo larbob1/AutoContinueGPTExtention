@@ -8,14 +8,15 @@
  const identity=e=>{if(!identities.has(e))identities.set(e,documentId+":"+(++sequence));return identities.get(e)};
  const read=()=>readPage(document,{pathname:location.pathname,online:navigator.onLine,
   pageId:documentId+":"+location.pathname,documentId,identity,manualInteraction:suspended||Date.now()<manualUntil});
+ const inputScope=createInputScope();
  const store=createStateTransport({send:m=>browser.runtime.sendMessage(m)});
  panel=AutoContinuePanel.mountPanel({onAction:(type,payload)=>controller.action(type,payload)});
  controller=createContentController({store,makeRuntime:o=>createRuntime({...o,decide}),
-  makeAdapter:()=>createPageActions({read,classify:classifyPage,effects:createDomEffects({document,window,read})}),
+  makeAdapter:()=>createPageActions({read,classify:classifyPage,effects:createDomEffects({document,window,read,inputScope})}),
   publish:s=>panel.setState(s)});
  function mount(){if(!panel.host.isConnected&&document.body)document.body.append(panel.host)}
  function manual(e){
-  if(!e.isTrusted||e.composedPath().includes(panel.host))return;
+  if(!e.isTrusted||e.composedPath().includes(panel.host)||inputScope.owns(e))return;
   // Do not automate across a user's concurrent editing/navigation activity.
   manualUntil=Date.now()+30000;controller.invalidate();
  }

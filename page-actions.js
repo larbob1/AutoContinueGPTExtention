@@ -1,6 +1,13 @@
 "use strict";
+let adapterSequence=0;
+function createInputScope(){
+ let editor=null;
+ return {run(target,fn){const previous=editor;editor=target;try{return fn()}finally{editor=previous}},
+  owns(event){return !!editor&&event?.type==="beforeinput"&&event?.isTrusted===true&&typeof event.composedPath==="function"&&event.composedPath().includes(editor)}};
+}
 function createPageActions({read,classify,effects}){
  let op={},lastSignature=null,revision=0;
+ const identity=++adapterSequence;
  function snapshot(prior){
   const raw=read();
   // Keep the comparison private; only the opaque revision leaves this adapter.
@@ -28,7 +35,7 @@ function createPageActions({read,classify,effects}){
      raw.turns?.[0]?.role==="user"&&raw.turns[0].text===prior.startingPrompt&&prior.expectedKind==="start"){
    evidence={...op,pageId:raw.pageId,composerKey:raw.composerKey};
   }
-  const observed=classify({...raw,guardToken:String(revision)},prior,evidence);
+  const observed=classify({...raw,guardToken:identity+":"+revision},prior,evidence);
   if(prior.phase==="response"&&(!observed.accepted||observed.latestAssistantId===evidence.baselineAssistantId))observed.responseComplete=false;
   return {raw,observed};
  }
@@ -87,7 +94,7 @@ function createPageActions({read,classify,effects}){
  }
  return {observe,execute,prepareIntent};
 }
-function createDomEffects({document,window,read}){
+function createDomEffects({document,window,read,inputScope=createInputScope()}){
  const visible=e=>!!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']");
  function targets(){
   const editors=Array.from(document.querySelectorAll("#prompt-textarea")).filter(visible);
@@ -122,7 +129,7 @@ function createDomEffects({document,window,read}){
    selection.removeAllRanges();selection.addRange(range);
    // execCommand can report failure after modifying the DOM. Treat it as an
    // attempted effect and let observation determine the outcome.
-   document.execCommand("insertText",false,prompt);
+   inputScope.run(editor,()=>document.execCommand("insertText",false,prompt));
    return true;
   },
   send(raw,prompt){
@@ -140,4 +147,4 @@ function createDomEffects({document,window,read}){
   }
  };
 }
-if(typeof module!=="undefined")module.exports={createPageActions,createDomEffects};
+if(typeof module!=="undefined")module.exports={createPageActions,createDomEffects,createInputScope};

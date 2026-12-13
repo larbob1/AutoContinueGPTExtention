@@ -93,3 +93,6 @@ Real Firefox confirmed the panel mounts with a shadow root, but initial state re
 
 ## Reliability audit
 See [RELIABILITY-AUDIT.md](RELIABILITY-AUDIT.md) for source-identified risks, evidence, and release verification gates. Both default timer adapters now wrap native timer calls to avoid incompatible receivers in Firefox; browser CI confirmation is pending.
+
+## Startup verification and input safety
+Firefox run 49045213875 advanced past initialization after the native timer wrapper fix. The next failure was a Selenium test defect: the wait predicate returned a Boolean instead of a WebElement. The test now returns a ready element and reports synthetic submission diagnostics. Separately, native contenteditable insertion is scoped so a synchronous beforeinput event from that exact editor is not mistaken for independent user activity; other trusted input remains protected. Adapter guard tokens include a unique adapter identity, preventing a replaced adapter from accidentally matching a stale guard. Seven additional page-action checks passed. Service holds now explicitly tell users to wait for confirmed availability; the change does not invent evidence of clearance. Full browser confirmation remains outstanding.

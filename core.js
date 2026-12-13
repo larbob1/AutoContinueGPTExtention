@@ -24,7 +24,7 @@ function decide(state, obs, now) {
   if(!state.enabled)return reset("disabled");
   if(obs.usageLimited===true)return reset("usage limit",{serviceHold:true});
   if(state.serviceHold){
-    if(obs.serviceAvailable!==true||obs.online!==true||obs.authenticated!==true||obs.supported!==true)return reset("waiting for confirmed service availability");
+    if(obs.serviceAvailable!==true||obs.online!==true||obs.authenticated!==true||obs.supported!==true)return reset("Usage limit hold: waiting for confirmed availability; use Stop and re-enable only after service is available");
     return reset("service available; cooldown",{serviceHold:false,cooldownUntil:now+t.serviceCooldownMs});
   }
   if(now<(state.cooldownUntil||0))return reset("service cooldown");

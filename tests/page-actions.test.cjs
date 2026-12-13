@@ -1,5 +1,5 @@
 "use strict";
-const {createPageActions}=require("../page-actions.js");
+const {createPageActions,createInputScope}=require("../page-actions.js");
 const {classifyPage}=require("../page-observer.js");
 function tests(createPageActions,classify){
  const results=[],check=(n,v)=>{if(!v)throw Error(n);results.push(n)};
@@ -38,6 +38,19 @@ function tests(createPageActions,classify){
  f=fixture();f.change({turns:[{role:"user",id:"old",text:"old"},{role:"assistant",id:"old-a",text:"done"}],blankRoute:false,completionMarker:true});
  const repeat={...settings,phase:"prepare",expectedKind:"repeat",operationPage:"home"};
  check("old conversation inserts repeat",f.run("insert-repeat",idle,repeat));check("old response not new progress",!f.a.observe({...repeat,phase:"response"}).responseComplete);
+ const first=fixture(),second=fixture();
+ check("replacement adapter cannot reuse guard token",first.a.observe(idle).guardToken!==second.a.observe(idle).guardToken);
+ const scope=createInputScope(),editor={},other={};
+ const event=(target,type="beforeinput",isTrusted=true)=>({type,isTrusted,composedPath:()=>[target]});
+ check("ordinary trusted input not suppressed",!scope.owns(event(editor)));
+ scope.run(editor,()=>{
+  check("only scoped native editor input suppressed",scope.owns(event(editor)));
+  check("other editor input not suppressed",!scope.owns(event(other)));
+  check("keydown never suppressed",!scope.owns(event(editor,"keydown")));
+ });
+ check("scope released after success",!scope.owns(event(editor)));
+ try{scope.run(editor,()=>{throw Error("edit failed")})}catch{}
+ check("scope released after exception",!scope.owns(event(editor)));
  return results;
 }
 console.log(`${tests(createPageActions,classifyPage).length} page action checks passed`);
