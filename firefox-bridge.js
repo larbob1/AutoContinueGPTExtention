@@ -1,5 +1,5 @@
 "use strict";
-function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,maxQueueAgeMs=6000}){
+function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,maxQueueAgeMs=6000,readDeadline=task=>task()}){
  const key="autocontinue-tab-identity-v1",prefix="autocontinue-live-lease-v1:";
  const claims=new Map(),blocked=new Set(),stopVersions=new Map(),pendingStops=new Map(),pendingCommands=new Map();
  const closedTabs=new Set(),pendingRemovals=new Map();
@@ -9,7 +9,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
  const fail=code=>{const error=Error(code);error.diagnosticCode=code;throw error};
  const checked=async(code,fn)=>{try{return await fn()}catch{fail(code)}};
  const valid=id=>typeof id==="string"&&/^[a-zA-Z0-9-]{1,100}$/.test(id);
- const live=async id=>(await api.storage.session.get(prefix+id))[prefix+id];
+ const live=async id=>(await readDeadline(()=>api.storage.session.get(prefix+id)))[prefix+id];
  const putLive=(id,value)=>api.storage.session.set({[prefix+id]:value});
  function senderTab(sender){
   const tabId=sender?.tab?.id;
@@ -19,7 +19,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
  }
  async function identity(sender){
   const tabId=senderTab(sender);
-  let id=await checked("TAB_ID_READ",()=>api.sessions.getTabValue(tabId,key));
+  let id=await checked("TAB_ID_READ",()=>readDeadline(()=>api.sessions.getTabValue(tabId,key)));
   let token=valid(id)?await checked("LIVE_LEASE_READ",()=>live(id)):null;
   if(!valid(id)||(claims.has(id)&&claims.get(id)!==tabId)||(token&&token.tabId!==tabId)){
    id=makeId();if(!valid(id))throw Error("Invalid generated identity");
@@ -31,7 +31,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
   const record=await checked("LOCAL_STATE_READ",()=>store.read(id));
   if(!record.enabled)return record;
   if(pendingStops.has(tabId))fail("COMMAND_PENDING");
-  const token=await live(id);
+  const token=await checked("LIVE_LEASE_READ",()=>live(id));
   if(pendingStops.has(tabId))fail("COMMAND_PENDING");
   if(blocked.has(id)||token?.epoch!==record.epoch||token?.tabId!==tabId){
    blocked.add(id);

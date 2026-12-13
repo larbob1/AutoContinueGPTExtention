@@ -1,11 +1,11 @@
 "use strict";
-function createActionScheduler({storage,clock=Date.now,windowMs=5000,waiterTtlMs=15000}){
+function createActionScheduler({storage,clock=Date.now,windowMs=5000,waiterTtlMs=15000,readDeadline=task=>task()}){
  const key="autocontinue:action-window:v1";
  let tail=Promise.resolve();
  function serial(fn){const job=tail.then(fn);tail=job.catch(()=>{});return job}
  function validOwner(owner){return typeof owner==="string"&&owner.length>0&&owner.length<=256}
  async function load(){
-  const now=clock(),old=(await storage.get(key))[key];
+  const old=(await readDeadline(()=>storage.get(key)))[key],now=clock();
   if(!Number.isFinite(now)||now<0)throw Error("Invalid clock");
   if(old===undefined)return {now,state:{version:2,lastClock:now,grant:null,waiters:[]}};
   // Migrate a previously persisted exclusive window without releasing it early.
