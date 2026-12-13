@@ -1,7 +1,7 @@
 "use strict";
 function createFirefoxBridge({api,store,makeId,scheduler=null}){
  const key="autocontinue-tab-identity-v1",prefix="autocontinue-live-lease-v1:";
- const claims=new Map(),blocked=new Set();
+ const claims=new Map(),blocked=new Set(),stopVersions=new Map(),pendingStops=new Map();
  let queue=Promise.resolve();
  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
  const allowed=url=>typeof url==="string"&&/^https:\/\/(?:chatgpt\.com|chat\.openai\.com)(?:\/|$)/.test(url);
@@ -10,10 +10,14 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
  const valid=id=>typeof id==="string"&&/^[a-zA-Z0-9-]{1,100}$/.test(id);
  const live=async id=>(await api.storage.session.get(prefix+id))[prefix+id];
  const putLive=(id,value)=>api.storage.session.set({[prefix+id]:value});
- async function identity(sender){
+ function senderTab(sender){
   const tabId=sender?.tab?.id;
   if(!Number.isInteger(tabId)||tabId<0||sender.frameId!==0)fail("SENDER_FRAME");
   if(!allowed(sender.url)||!allowed(sender.tab.url))fail("SENDER_ORIGIN");
+  return tabId;
+ }
+ async function identity(sender){
+  const tabId=senderTab(sender);
   let id=await checked("TAB_ID_READ",()=>api.sessions.getTabValue(tabId,key));
   let token=valid(id)?await checked("LIVE_LEASE_READ",()=>live(id)):null;
   if(!valid(id)||(claims.has(id)&&claims.get(id)!==tabId)||(token&&token.tabId!==tabId)){
@@ -35,8 +39,21 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
  const types=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
  function handle(message,sender){
   if(!types.has(message?.type))return undefined;
+  let tab;
+  try{tab=senderTab(sender)}catch(error){return Promise.reject(error)}
+  const version=()=>stopVersions.get(tab)||0;
+  let ticket=version();
+  const guarded=["arm","checkpoint","authorize","acquireAction"].includes(message.type);
+  const current=()=>ticket===version()&&!pendingStops.has(tab);
+  if(message.type==="stop"){
+   ticket=version()+1;stopVersions.set(tab,ticket);pendingStops.set(tab,ticket);
+   // Local admission gate is immediate, even when the durable queue is stalled.
+   for(const [id,owner] of claims)if(owner===tab)blocked.add(id);
+  }else if(guarded&&!current())return Promise.reject(Error("Stop pending"));
   return serial(async()=>{
+   if(guarded&&!current())throw Error("Stop superseded action");
    const {id,tabId}=await identity(sender);
+   if(guarded&&!current())throw Error("Stop superseded action");
    if(message.type==="stop"){
     blocked.add(id);
     let tokenError=false;
@@ -44,30 +61,35 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
     const stopped=await store.stop(id);
     if(scheduler)try{await scheduler.cancel(id)}catch{}
     if(tokenError)throw Error("Run stopped; session revocation failed");
+    if(pendingStops.get(tab)===ticket)pendingStops.delete(tab);
     return stopped;
    }
    if(message.type==="listPresets")return checked("PRESET_READ",()=>store.listPresets());
    if(message.type==="savePreset")return store.savePreset(message.revision,message.value);
    if(message.type==="deletePreset")return store.deletePreset(message.revision,message.id);
    const record=await safeRead(id,tabId);
+   if(guarded&&!current())throw Error("Stop superseded action");
    switch(message.type){
     case "read":return record;
     case "saveSettings":return store.saveSettings(id,message.revision,message.value);
     case "arm":{
      const next=await store.arm(id,message.revision);
+     if(!current()){blocked.add(id);throw Error("Stop superseded enable")}
      try{await putLive(id,{epoch:next.epoch,tabId})}
      catch{blocked.add(id);try{await store.stop(id)}catch{}throw Error("Enable not confirmed; live lease write failed")}
+     if(!current()){blocked.add(id);throw Error("Stop superseded enable")}
      blocked.delete(id);return next;
     }
     case "checkpoint":
      if(!record.enabled||blocked.has(id))throw Error("Run is not enabled");
-     return store.checkpoint(id,message.epoch,message.revision,message.value);
+     {const saved=await store.checkpoint(id,message.epoch,message.revision,message.value);if(!current())throw Error("Stop superseded checkpoint");return saved}
     case "acquireAction":
      if(!scheduler||blocked.has(id)||!record.enabled||!await store.authorize(id,message.epoch,message.revision))return null;
      if(record.checkpoint?.state?.serviceHold===true)return null;
-     return scheduler.acquire(id);
+     if(!current())return null;
+     {const grant=await scheduler.acquire(id);return current()?grant:null}
     case "authorize":
-     return !blocked.has(id)&&record.enabled&&await store.authorize(id,message.epoch,message.revision);
+     {const allowed=!blocked.has(id)&&record.enabled&&await store.authorize(id,message.epoch,message.revision);return allowed&&current()}
    }
   });
  }
