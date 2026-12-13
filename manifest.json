@@ -49,5 +49,8 @@
       "run_at": "document_idle",
       "all_frames": false
     }
-  ]
+  ],
+  "action": {
+    "default_title": "AutoContinue: Stop current tab"
+  }
 }
