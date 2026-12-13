@@ -7,11 +7,11 @@ function tests(createPageActions,classify){
  const idle={...settings,phase:"idle",expectedKind:null},prep={...settings,phase:"prepare",expectedKind:"start",operationPage:"home"};
  function fixture(){
   let raw={supported:true,authenticated:true,online:true,pageId:"home",documentId:"doc",composerKey:"e",composerKnown:true,pageLoaded:true,turnsKnown:true,turns:[],blankRoute:true,generating:false,completionMarker:false,draftText:"",sendEnabled:false,attachment:false,usageLimited:false};
-  const calls=[];let fail=false,uncertain=false;
-  const effects={insert(p){calls.push("insert");if(fail)return false;raw.draftText=p;raw.sendEnabled=true;return true},send(){calls.push("send");if(uncertain)throw Error("ambiguous");return !fail},navigate(){calls.push("navigate");return !fail}};
-  const a=createPageActions({read:()=>JSON.parse(JSON.stringify(raw)),classify,effects});
+  const calls=[];let fail=false,uncertain=false,delay=false,now=0;
+  const effects={insert(p){calls.push("insert");if(fail)return false;if(!delay){raw.draftText=p;raw.sendEnabled=true}return true},send(){calls.push("send");if(uncertain)throw Error("ambiguous");return !fail},navigate(){calls.push("navigate");return !fail}};
+  const a=createPageActions({read:()=>JSON.parse(JSON.stringify(raw)),classify,effects,clock:()=>now});
   const run=(action,prior,next=prior)=>a.execute(action,{prior,next,settings:prior,before:a.observe(prior)});
-  return {a,calls,run,change:x=>Object.assign(raw,x),fail:()=>fail=true,uncertain:()=>uncertain=true};
+  return {a,calls,run,change:x=>Object.assign(raw,x),fail:()=>fail=true,uncertain:()=>uncertain=true,delay:()=>delay=true,advance:ms=>now+=ms};
  }
  let f=fixture();check("blank starter inserted",f.run("insert-start",idle,prep));check("inserted prompt exact and owned",f.a.observe(prep).ownedDraft);check("insert does not send",f.calls.join(",")==="insert");
  check("verified send attempted",f.run("send-start",prep));check("click not confirmation",!f.a.observe({...prep,phase:"verify"}).accepted);
@@ -20,6 +20,24 @@ function tests(createPageActions,classify){
  f.change({pageId:"c1",blankRoute:false});
  check("same-document starter redirect confirms submission",f.a.observe({...prep,phase:"verify"}).accepted);
  f.change({documentId:"other"});check("unrelated document redirect not accepted",!f.a.observe({...prep,phase:"verify"}).accepted);
+ f=fixture();f.delay();check("delayed insertion attempted",f.run("insert-start",idle,prep));
+ check("empty editor not yet owned",!f.a.observe(prep).ownedDraft);
+ f.advance(1000);f.change({draftText:settings.startingPrompt,sendEnabled:true});
+ check("delayed exact insertion on unchanged baseline recognized",f.a.observe(prep).ownedDraft);
+ check("recognized delayed insertion can send",f.run("send-start",prep));
+ for(const [name,interruption] of [
+  ["manual input",f=>f.a.invalidate(prep)],
+  ["expired insertion",f=>f.advance(3001)],
+  ["document replacement",f=>f.change({documentId:"other"})],
+  ["changed composer",f=>f.change({composerKey:"other"})],
+  ["new user turn",f=>f.change({turns:[{role:"user",id:"new",text:"other"}]})],
+  ["different draft observed",f=>{f.change({draftText:"other"});f.a.observe(prep)}],
+  ["service hold",f=>{f.change({usageLimited:true});f.a.observe(prep);f.change({usageLimited:false})}]
+ ]){
+  f=fixture();f.delay();f.run("insert-start",idle,prep);interruption(f);
+  f.change({draftText:settings.startingPrompt,sendEnabled:true});
+  check(name+" cancels delayed draft attribution",!f.a.observe(prep).ownedDraft&&!f.run("send-start",prep));
+ }
  f=fixture();f.change({draftText:settings.startingPrompt,sendEnabled:true});check("manual identical draft not sent",!f.run("send-start",prep));check("manual draft not replaced by default",!f.run("insert-start",idle,prep));
  check("explicit replacement allows insertion",f.run("insert-start",{...idle,replaceDraft:true},prep));
  f=fixture();const before=f.a.observe(idle);f.change({usageLimited:true});check("changed observation blocks action",!f.a.execute("insert-start",{before,prior:idle,next:prep,settings}));check("usage limit blocks navigation",!f.run("new-chat",idle));

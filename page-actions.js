@@ -7,7 +7,7 @@ function createInputScope(){
  return {run(target,fn){const previous=editor;editor=target;try{return fn()}finally{editor=previous}},
   owns(event){return !!editor&&event?.type==="beforeinput"&&event?.isTrusted===true&&typeof event.composedPath==="function"&&event.composedPath().includes(editor)}};
 }
-function createPageActions({read,classify,effects}){
+function createPageActions({read,classify,effects,clock=Date.now}){
  let op={},lastSignature=null,revision=0,manualInvalidated=false;
  const identity=++adapterSequence;
  function snapshot(prior){
@@ -15,6 +15,21 @@ function createPageActions({read,classify,effects}){
   // Keep the comparison private; only the opaque revision leaves this adapter.
   const signature=JSON.stringify(raw);
   if(signature!==lastSignature){lastSignature=signature;revision++}
+  // Reconcile a delayed site-side editor update only for our own recent
+  // insertion into an empty composer, on the exact unchanged baseline.
+  // Trusted composer input invalidates the operation before this can run.
+  if(op.pendingInsertion){
+   const pending=op.pendingInsertion,now=clock();
+   const expected=prior.expectedKind==="start"?prior.startingPrompt:prior.repeatingPrompt;
+   const same=prior.phase==="prepare"&&prior.operationPage===op.pageId&&
+    expected===pending.prompt&&!manualInvalidated&&Number.isFinite(now)&&now>=pending.at&&now-pending.at<=3000&&
+    raw.pageId===op.pageId&&raw.documentId===op.documentId&&raw.composerKey===op.composerKey&&
+    raw.online===true&&raw.supported===true&&raw.authenticated===true&&raw.pageLoaded===true&&raw.turnsKnown===true&&
+    raw.generating===false&&raw.usageLimited===false&&raw.attachment===false&&!raw.manualInteraction&&!raw.error&&!raw.contextFull&&
+    JSON.stringify(raw.turns)===pending.turns;
+   if(!same||raw.draftText!==""&&raw.draftText!==expected)delete op.pendingInsertion;
+   else if(raw.draftText===expected){op.owned=true;delete op.pendingInsertion}
+  }
   let evidence=op;
   // Never restore draft ownership from a previous document.
   if(!manualInvalidated&&!op.submitted&&["verify","response"].includes(prior.phase)&&
@@ -101,11 +116,17 @@ function createPageActions({read,classify,effects}){
    manualInvalidated=false;
    op={pageId:o.pageId,composerKey:o.composerKey,documentId:raw.documentId,startedBlank:o.blank,
     baselineKnown:raw.turnsKnown===true,baselineUserId:o.latestUserId,baselineAssistantId:o.latestAssistantId,owned:false,submitted:false};
+   const insertion=op,at=clock();
    const applied=effects.insert(prompt,raw,!!settings.replaceDraft||o.ownedDraft);
-   if(applied===false){op=previous;manualInvalidated=previousInvalidation;return false}
+   if(applied===false){if(op===insertion){op=previous;manualInvalidated=previousInvalidation}return false}
    if(applied!==true)throw Error("Insertion outcome uncertain");
    const after=read();
-   op.owned=after.pageId===op.pageId&&after.composerKey===op.composerKey&&after.draftText===prompt;
+   if(op!==insertion||manualInvalidated)return true;
+   const unchanged=after.pageId===op.pageId&&after.documentId===op.documentId&&after.composerKey===op.composerKey&&
+    after.turnsKnown===true&&JSON.stringify(after.turns)===JSON.stringify(raw.turns);
+   op.owned=unchanged&&after.draftText===prompt;
+   if(!op.owned&&unchanged&&raw.draftText===""&&after.draftText===""&&typeof raw.documentId==="string"&&raw.documentId&&Number.isFinite(at))
+    op.pendingInsertion={at,prompt,turns:JSON.stringify(raw.turns)};
    return true;
   }
   if(action==="send-start"||action==="send-repeat"||action==="retry-send"){
