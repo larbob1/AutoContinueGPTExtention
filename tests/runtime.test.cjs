@@ -12,6 +12,17 @@ async function runTests(createRuntime){
  }
  let f=fixture();await f.rt.tick();check("checkpoint precedes side effect",f.effects.length===1&&f.effects[0].phase==="verify");await f.rt.tick();check("no blind replay",f.effects.length===1);
  f=fixture();f.failWrite();await f.rt.tick();check("failed write blocks action",f.effects.length===0);await f.rt.tick();check("write failure recovers",f.effects.length===1);
+ f=fixture();f.after(()=>{throw Error("checkpoint acknowledgement lost")});await f.rt.tick();
+ check("lost acknowledgement leaves durable intent but no click",f.rec.checkpoint.state.phase==="verify"&&f.effects.length===0);
+ f.after(null);await f.rt.tick();
+ check("next read reconciles exact unapplied checkpoint",f.rec.checkpoint.state.phase==="idle"&&f.effects.length===0);
+ await f.rt.tick();check("reconciled intent permits fresh action",f.effects.length===1);
+ f=fixture();f.after(()=>{throw Error("checkpoint acknowledgement lost")});await f.rt.tick();
+ f.after(null);f.arm();await f.rt.tick();
+ check("lost acknowledgement cannot roll back a replacement lease",f.rec.epoch==="b"&&f.effects.length===1);
+ f=fixture();f.after(()=>{throw Error("checkpoint acknowledgement lost")});await f.rt.tick();
+ f.after(null);await f.rt.stop();await f.rt.tick();
+ check("stop wins over unapplied reconciliation",!f.rec.enabled&&f.effects.length===0);
  f=fixture();f.deny();await f.rt.tick();check("denied lease blocks action",f.effects.length===0);
  check("definite non-execution on authorization denial rolls back",f.rec.checkpoint.state.phase==="idle");
  f=fixture();f.auth(()=>{throw Error("authorization transport failed")});await f.rt.tick();

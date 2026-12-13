@@ -1,6 +1,6 @@
 "use strict";
 function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),clock=Date.now,onStatus=()=>{}}){
- let running=null,stopped=false,stopPending=false,stopWrite=null,stopAt=0,generation=0,epoch=null,blockedEpoch=null,first=true,status="Initializing";
+ let running=null,stopped=false,stopPending=false,stopWrite=null,stopAt=0,generation=0,epoch=null,blockedEpoch=null,first=true,status="Initializing",unapplied=null;
  const report=s=>{status=s;try{onStatus(s)}catch{}};
  const current=g=>!stopped&&generation===g;
  const only=s=>Object.fromEntries(Object.entries(s).filter(([k])=>!["enabled","startingPrompt","repeatingPrompt","replaceDraft"].includes(k)));
@@ -15,7 +15,7 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   stopWrite=(async()=>{try{await store.stop(id);stopPending=false;report("Off");return true}catch{stopAt=clock()+5000;report("Stopped locally; persistence retry scheduled");return false}})();
   try{return await stopWrite}finally{stopWrite=null}
  }
- function stop(){generation++;stopped=true;blockedEpoch=epoch;stopPending=true;stopAt=0;report("Stopping");return persistStop()}
+ function stop(){generation++;unapplied=null;stopped=true;blockedEpoch=epoch;stopPending=true;stopAt=0;report("Stopping");return persistStop()}
  function resumeAfterArm(newEpoch){
   if(!stopped||stopPending||stopWrite||typeof newEpoch!=="string"||!newEpoch||newEpoch===blockedEpoch)throw Error("Confirmed new lease required");
   generation++;stopped=false;epoch=newEpoch;first=true;report("Waiting for enabled state");
@@ -24,10 +24,22 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   if(stopped){if(stopPending&&clock()>=stopAt)await persistStop();return}
   const g=generation,record=await store.read(id);
   if(!current(g))return;
-  if(!record.enabled){epoch=null;first=true;report("Off");return}
+  if(!record.enabled){unapplied=null;epoch=null;first=true;report("Off");return}
   if(!record.epoch)throw Error("Missing lease");
-  if(epoch!==record.epoch){epoch=record.epoch;first=true}
+  if(epoch!==record.epoch){unapplied=null;epoch=record.epoch;first=true}
   const saved=record.checkpoint?.state||{phase:"idle"};
+  // The local runtime knows that execution was never reached. A lost
+  // checkpoint acknowledgement must not strand this run in verify.
+  // Reconcile only the exact revision and state written by this instance.
+  if(unapplied){
+   const p=unapplied;
+   if(p.epoch!==record.epoch||record.revision!==p.revision||canonical(saved)!==p.expected)unapplied=null;
+   else{
+    await store.checkpoint(id,p.epoch,p.revision,p.rollback);
+    if(current(g)){unapplied=null;report("Unapplied action recovered; rechecking readiness")}
+    return;
+   }
+  }
   const prior={...saved,...record.settings,enabled:true};
   if(first){prior.stableKey=null;prior.stableSince=null;prior.stableAt=null;first=false}
   const before=observe(prior),at=clock();
@@ -52,12 +64,14 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
    report("Waiting for browser-wide action window ["+label+"]");return;
   }
   Object.assign(next,prepareIntent(d.action,{prior,next,before,settings:record.settings,epoch:lease}));
+  const rollbackState={...only(prior),stableKey:null,stableSince:null,stableAt:null};
+  // Mark the intent before attempting the write. Until execute is reached
+  // this instance can prove that it has not performed the DOM effect.
+  unapplied={epoch:lease,revision:record.revision+1,expected:canonical(next),rollback:rollbackState};
   const committed=await store.checkpoint(id,lease,record.revision,next);
   if(!current(g))return;
-  // No DOM effect has occurred yet. If authorization or observation fails,
-  // try to restore the prior phase using the exact committed lease/revision.
   // A Stop, newer checkpoint or replacement lease must win over rollback.
-  const rollback=()=>store.checkpoint(id,lease,committed.revision,{...only(prior),stableKey:null,stableSince:null,stableAt:null});
+  const rollback=async()=>{await store.checkpoint(id,lease,committed.revision,rollbackState);if(current(g))unapplied=null};
   const rollbackUnapplied=async()=>{if(current(g))try{await rollback()}catch{}};
   let authorized;
   try{authorized=await store.authorize(id,lease,committed.revision)}
@@ -78,6 +92,9 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   // Adapter must synchronously verify target and act. Only false proves no effect.
   if(!current(g))return;
   if(grant&&(clock()<grant.issuedAt||clock()>=grant.expiresAt)){await rollback();if(current(g))report("Expired action window ["+label+"]");return}
+  // From this point onward execution might have occurred, even if it throws.
+  // Never use the unapplied reconciliation path for such an outcome.
+  unapplied=null;
   const applied=execute(d.action,{before:latest,prior,next,settings:record.settings,epoch:lease});
   if(applied===false){await rollback();if(current(g))report("Action not applied; rechecking ["+label+"]");return}
   if(applied!==true)throw Error("Uncertain effect");
