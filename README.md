@@ -27,7 +27,7 @@ The content script mounts a panel, uses a single controller per tab, and observe
 | Startup | Background transport, identity, leases and startup diagnostics are implemented; actual browser failures still require diagnosis. |
 | Scheduling | Exclusive action windows and per-tab queues are implemented. Permanently unsettled shared storage writes can still block progress. |
 | User activity | The blanket 30-second pause was removed. Composer edits invalidate stale evidence; protected drafts, attachments and Stop remain authoritative. |
-| Recovery | Generic errors or silence do not prove a failed submission or restored service availability. The adapter does not yet implement positive rejection evidence. |
+| Recovery | Candidate correlation for fresh, explicit composer non-delivery notices and synchronous browser navigation rejection is implemented. Live notice semantics remain unverified; generic errors, silence and usage limits still do not authorize retries. |
 
 Latest tested production-code commit: `c554274f6b4b7dfa3c4b206f87daed7275291981`. [Reliability run 49089917194](https://github.com/larbob1/AutoContinueGPTExtention/actions/runs/49089917194) passed 59 Node test files, four standard/alternate Firefox smoke configurations, the ID-less and marker-less existing-chat scenarios, and exact candidate installation. Extended stress and endurance were not complete at inspection. These are offline fixtures, not live ChatGPT certification.
 
@@ -278,3 +278,11 @@ The latest inspected reliability run 49064788968 passed 13 of 14 jobs, including
 
 ## Runtime and UI audit follow-up
 Authorization denial or a failure before DOM execution now attempts a revision-checked rollback of the definitely unapplied intent. A newer revision, revoked lease or Stop remains authoritative; ambiguous executed effects are not rolled back. The panel no longer rebuilds unchanged preset options or rewrites unchanged settings and log text on each poll. CI and live validation remain required.
+
+
+## QA blocker fix candidate (not yet validated)
+
+- #9: The saved-prompt library can migrate valid version-9 presets from `agentPresets:v1` when both keys belong to the same extension storage namespace. An existing new library, including an empty library, wins. No legacy active runs or tab/session state are migrated. The development extension retains its separate ID; a true same-ID upgrade, final version and distribution policy still require owner approval and an upgrade test.
+- #10: Synchronous native navigation rejection is tracked only in the same document with unchanged evidence. Confirmed retries are bounded to four after the initial attempt, with 15/30/60/120-second backoff. Silent or asynchronous navigation failure remains uncertain. The original synthetic alert is not treated as a browser navigation error.
+- #11: Fresh composer-local explicit non-delivery notice candidates are correlated with the exact attempted click, unchanged owned draft and conversation, and expire after 30 seconds. Generic failure alerts and silence alone remain insufficient. The proposed notice wording is not yet confirmed on the live service.
+- `tests/qa-blockers.test.cjs` contains new regression cases; they have not been executed. This branch is not a tested release, and all three issues remain open until independent validation and any remaining prerequisites are satisfied.
