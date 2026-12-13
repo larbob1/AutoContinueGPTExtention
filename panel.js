@@ -23,7 +23,30 @@ function controls({ready=false,enabled=false,pending=false,dirty=false,selected=
     edit:ready&&!enabled&&!pending,savePreset:ready&&!enabled&&!pending&&validPreset,
     deletePreset:ready&&!enabled&&!pending&&selected,saveSettings:ready&&!enabled&&!pending&&dirty&&validSettings};
 }
-function mountPanel({onAction,initial={}}) {
+// Store only a UI boolean, independently of run state. Coalesce changes
+// while a write is pending and ignore a late initial read after user input.
+function createCollapsePreference({storage,onChange,report=()=>{}}){
+ const key="autocontinue:panel-collapsed:v1";
+ let changed=false,desired=null,writing=false;
+ async function load(){
+  try{const data=await storage.get(key);if(!changed&&typeof data[key]==="boolean")onChange(data[key])}
+  catch{report("Panel preference unavailable")}
+ }
+ async function drain(){
+  if(writing)return;
+  writing=true;
+  try{
+   while(desired!==null){
+    const value=desired;desired=null;
+    try{await storage.set({[key]:value})}
+    catch{report("Panel preference not saved")}
+   }
+  }finally{writing=false}
+ }
+ function save(value){if(typeof value!=="boolean")return;changed=true;desired=value;void drain()}
+ return {load,save};
+}
+function mountPanel({onAction,initial={},onCollapse=()=>{}}) {
   if(typeof onAction!=="function") throw TypeError("Panel requires an action handler");
   const host=document.createElement("div");
   host.id="autocontinue-firefox-panel";
@@ -119,10 +142,17 @@ function mountPanel({onAction,initial={}}) {
   $("enable").addEventListener("click",userEvent(()=>{if(!$("enable").disabled)void action("enable",{})}));
   $("stop").addEventListener("click",userEvent(()=>{if(!$("stop").disabled)void action("stop",{})}));
   $("copy-log").addEventListener("click",userEvent(async()=>{try{await navigator.clipboard.writeText($("log").value);$("feedback").textContent="Log copied."}catch{$("log").focus();$("log").select()}}));
-  $("collapse").addEventListener("click",userEvent(()=>{const collapsed=!$("body").hidden;$("body").hidden=collapsed;$("collapse").textContent=collapsed?"+":"−";$("collapse").setAttribute("aria-expanded",String(!collapsed));$("collapse").setAttribute("aria-label",collapsed?"Expand settings":"Collapse settings")}));
+  function setCollapsed(collapsed){
+    if(disposed||typeof collapsed!=="boolean")return;
+    if(collapsed&&editorDialog.open)closeEditor();
+    $("body").hidden=collapsed;$("collapse").textContent=collapsed?"+":"−";
+    $("collapse").setAttribute("aria-expanded",String(!collapsed));
+    $("collapse").setAttribute("aria-label",collapsed?"Expand settings":"Collapse settings");
+  }
+  $("collapse").addEventListener("click",userEvent(()=>{const collapsed=!$("body").hidden;setCollapsed(collapsed);onCollapse(collapsed)}));
   loadSettings();showPresets();sync();
-  return {host,setState,destroy(){disposed=true;closeEditor();host.remove()}};
+  return {host,setState,setCollapsed,destroy(){disposed=true;closeEditor();host.remove()}};
 }
-return {mountPanel,validateSettings,validatePreset,controls,sameSettings,samePresets,MARKUP};
+return {mountPanel,createCollapsePreference,validateSettings,validatePreset,controls,sameSettings,samePresets,MARKUP};
 })();
 if(typeof module!=="undefined")module.exports=AutoContinuePanel;
