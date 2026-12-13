@@ -91,3 +91,7 @@ Original deterministic package gate passed in run 49064127439. Added a real Fire
 
 ### Candidate privacy inventory
 Source-reviewed all fourteen production scripts and documented local settings, identifiers, progress, permissions, normal host-page submission, and retention limitations. Exact production archive installation passed in run 49064275253. No runtime privacy certification or Mozilla declaration is inferred from source inspection.
+
+
+### Overdue detection while a secondary monitor write is quarantined
+Critical detection can now use bounded authoritative progress without competing secondary writes or advisory wakes. 10 new assertions passed. Repeated diagnostics are possible until the original mutation settles; inaccessible authoritative state remains a blocker.

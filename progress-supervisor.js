@@ -45,16 +45,26 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
    if(!Number.isInteger(tab.id)||typeof tab.url!=="string"||closedTabs.has(tab.id))return;
    const key=prefix+tab.id;
    try{
-    if(pendingWrites.has(key)){report("Watchdog monitor write still pending",tab.id);return}
+    const quarantined=pendingWrites.has(key);
+    if(quarantined)report("Watchdog monitor write still pending",tab.id);
     const record=await deadline(()=>bridge.handle({type:"read"},{tab,frameId:0,url:tab.url}));
     if(closedTabs.has(tab.id))return;
-    if(record?.enabled===false){await monitorWrite(key,()=>api.storage.session.remove(key));return}
+    if(record?.enabled===false){if(!quarantined)await monitorWrite(key,()=>api.storage.session.remove(key));return}
     if(record?.enabled!==true||typeof record.epoch!=="string"||!record.epoch){report("Watchdog authoritative state unavailable",tab.id);return}
     const progress=record.progress,now=clock();
     if(!progress||progress.epoch!==record.epoch||!Number.isSafeInteger(progress.sequence)||progress.sequence<0||
        !Number.isFinite(progress.startedAt)||progress.startedAt<0||!Number.isFinite(progress.lastProgressAt)||
        progress.lastProgressAt<progress.startedAt||!Number.isFinite(now)||now<progress.lastProgressAt){
       report("Watchdog durable progress invalid or clock reversed",tab.id);return;
+    }
+    // A quarantined secondary record cannot safely be modified or used to
+    // request recovery. Authoritative progress can still establish an overdue
+    // incident. Repeat the warning rather than pretend it was persisted.
+    if(quarantined){
+      const initial={epoch:record.epoch,startedAt:progress.startedAt,lastProgressAt:progress.lastProgressAt,lastClock:progress.lastProgressAt,lastSequence:progress.sequence,lastRequestAt:null,lastRequest:null,criticalRecorded:false};
+      const result=watch(initial,{enabled:true,epoch:record.epoch,serviceReady:false},now);
+      if(result.newIncident)report("Critical: 30 minutes without verified response",tab.id);
+      return;
     }
     const prior=(await deadline(()=>api.storage.session.get(key)))[key];
     if(closedTabs.has(tab.id))return;
