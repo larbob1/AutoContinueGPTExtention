@@ -39,7 +39,7 @@ function decide(state, obs, now) {
     return reset("ChatGPT session or composer unavailable");
   }
   if(!obs.pageId)return reset("ChatGPT page identity unavailable");
-  if(obs.manualInteraction)return reset("User activity protected; waiting for 30 seconds of inactivity");
+  if(obs.manualInteraction)return reset("Browser page suspended; waiting for resume");
   if(obs.attachment)return reset("Attachment or upload protected; waiting for removal");
   if(obs.draft&&!obs.ownedDraft&&!state.replaceDraft)return reset("Unsent draft protected; clear the message box to resume");
   if(!configured)return reset("configure both prompts");

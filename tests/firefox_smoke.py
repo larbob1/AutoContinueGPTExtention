@@ -209,12 +209,27 @@ def main():
                     enabled_control("stop").click()
                     wait.until(lambda _: not control("stop").is_enabled())
                     editor.clear()
-                    # Trusted input starts a 30-second interaction hold. Do not bypass it.
+                    # Clearing the protected draft must allow immediate reassessment.
                     enabled_control("enable").click()
                 else:
                     enabled_control("enable").click()
+                # Exercise real trusted user input outside the composer
+                # continuously while automation sends. A blanket inactivity
+                # timer would never expire under this workload.
+                driver.execute_script("""
+                    const control=document.createElement('button');
+                    control.id='fixture-unrelated-control';
+                    control.type='button';control.textContent='Unrelated page activity';
+                    control.style.cssText='position:fixed;left:8px;bottom:8px;z-index:1000';
+                    document.body.append(control);
+                """)
+                def progress_during_activity(_):
+                    if driver.execute_script("return window.sent.length >= 2"):
+                        return True
+                    driver.find_element(By.ID, "fixture-unrelated-control").click()
+                    return False
                 try:
-                    wait.until(lambda _: driver.execute_script("return window.sent.length >= 2"))
+                    wait.until(progress_during_activity)
                 except TimeoutException:
                     print("Submission diagnostic:", json.dumps(driver.execute_script("""
                         const root = document.getElementById('autocontinue-firefox-panel')?.shadowRoot;

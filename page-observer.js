@@ -82,10 +82,16 @@ function findComposerTargets(document){
 // Rich-text editors can expose an empty paragraph or invisible caret marker
 // as rendered text. Preserve any actual text exactly; only collapse an
 // otherwise empty editor with no embedded objects or noneditable content.
+function composerInteraction(document,event){
+ const {editor,composer}=findComposerTargets(document);
+ const path=event.composedPath();
+ if(!editor||!composer)return ["beforeinput","paste","drop"].includes(event.type);
+ return path.includes(editor)||path.includes(composer);
+}
 function readComposerDraft(editor){
  if(editor.tagName==="TEXTAREA")return editor.value;
  const rendered=editor.innerText??editor.textContent??"";
- const empty=s=>typeof s==="string"&&/^[\s\u200B\u2060\uFEFF]*$/.test(s);
+ const empty=s=>typeof s==="string"&&/^[\r\n\u200B\u2060\uFEFF]*$/.test(s);
  if(empty(rendered)&&empty(editor.textContent??rendered)&&
     editor.querySelectorAll("img,svg,canvas,video,audio,iframe,object,embed,input,button,hr,table,[contenteditable='false'],[data-attachment-id]").length===0)return "";
  // Some embedded objects have no rendered text. A nonempty sentinel
@@ -152,4 +158,4 @@ function readPage(document,env){
   // authorize retries. Explicit recovery evidence is a separate future adapter.
   serviceAvailable:false,submitRejected:false,navigationRejected:false,guardToken:env.guardToken};
 }
-if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence};
+if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction};

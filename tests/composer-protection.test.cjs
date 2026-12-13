@@ -5,6 +5,7 @@ const {decide}=require("../core.js");
 const editor=(innerText,textContent=innerText,objects=[])=>({tagName:"DIV",innerText,textContent,querySelectorAll:()=>objects});
 assert.equal(readComposerDraft(editor("\n","\n")),"");
 assert.equal(readComposerDraft(editor("\u200b\n","")),"");
+assert.equal(readComposerDraft(editor("  ")),"  ");
 assert.equal(readComposerDraft(editor("  great lets continue\n")),"  great lets continue\n");
 assert.equal(readComposerDraft(editor("hello\nworld")),"hello\nworld");
 assert.equal(readComposerDraft(editor("","\u200D")),"\u200D");
@@ -23,7 +24,7 @@ const visibleChild={isConnected:true,getClientRects:()=>[{}],closest:()=>null};
 assert.equal(attachmentEvidence(node("attachment-button","Attach files","BUTTON",[visibleChild])),true);
 const state={enabled:true,phase:"idle",startingPrompt:"start",repeatingPrompt:"great lets continue"};
 const observation={online:true,supported:true,authenticated:true,pageId:"p",ready:true,readyKey:"a",busy:false,responseComplete:true};
-for(const [patch,pattern] of [[{manualInteraction:true},/30 seconds/],[{attachment:true},/Attachment or upload/],[{draft:true},/Unsent draft/]]){
+for(const [patch,pattern] of [[{manualInteraction:true},/suspended/],[{attachment:true},/Attachment or upload/],[{draft:true},/Unsent draft/]]){
  const d=decide(state,{...observation,...patch},0);
  assert.equal(d.action,"wait");assert.match(d.reason,pattern);
 }
