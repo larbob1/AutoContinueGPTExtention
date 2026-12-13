@@ -6,14 +6,27 @@ function withDeadline(task,ms=2500,timers={set:(fn,ms)=>setTimeout(fn,ms),clear:
 function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{},deadline=withDeadline}){
  const alarm="autocontinue-progress-v1",prefix="autocontinue:watch:v1:";
  let running=null;
+ const pendingWrites=new Map();
+ function monitorWrite(key,task){
+  // A timeout is not cancellation. Quarantine the key until the original
+  // operation settles; never issue a competing write or removal.
+  if(pendingWrites.has(key))throw Error("Monitor write still pending");
+  const pending=Promise.resolve(task());
+  pendingWrites.set(key,pending);
+  const release=()=>{if(pendingWrites.get(key)===pending)pendingWrites.delete(key)};
+  pending.then(release,release);
+  return deadline(()=>pending);
+ }
  async function inspect(tab){
    if(!Number.isInteger(tab.id)||typeof tab.url!=="string")return;
+   const key=prefix+tab.id;
    try{
+    if(pendingWrites.has(key)){report("Watchdog monitor write still pending",tab.id);return}
     const record=await deadline(()=>bridge.handle({type:"read"},{tab,frameId:0,url:tab.url}));
-    if(!record?.enabled){await api.storage.session.remove(prefix+tab.id);return}
+    if(!record?.enabled){await monitorWrite(key,()=>api.storage.session.remove(key));return}
     const progress=record.progress;
     if(!progress||progress.epoch!==record.epoch||!Number.isFinite(progress.lastProgressAt))return;
-    const key=prefix+tab.id,prior=(await deadline(()=>api.storage.session.get(key)))[key],now=clock();
+    const prior=(await deadline(()=>api.storage.session.get(key)))[key],now=clock();
     // Monitoring is independent of the content loop. The controller provides
     // a fresh, restricted health observation only when it can respond.
     let health=null;
@@ -30,8 +43,10 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
     const initial=same?prior:{epoch:record.epoch,startedAt:progress.startedAt,lastProgressAt:progress.lastProgressAt,lastClock:Math.min(now,progress.lastProgressAt),lastSequence:progress.sequence,lastRequestAt:null,lastRequest:null,criticalRecorded:false};
     if(progress.sequence>initial.lastSequence)obs.completion={verified:true,epoch:record.epoch,sequence:progress.sequence,completedAt:progress.lastProgressAt};
     const result=watch(initial,obs,now);
-    await api.storage.session.set({[key]:result.state});
+    // Emit a critical incident even if its deduplication record cannot be saved.
+    // A failed write may cause a repeated warning, which is safer than silence.
     if(result.newIncident)report("Critical: 30 minutes without verified response",tab.id);
+    await monitorWrite(key,()=>api.storage.session.set({[key]:result.state}));
     // Advisory wake only. Never navigate, send, or override a stop from here.
     if(result.request&&valid){
      try{const ack=await deadline(()=>api.tabs.sendMessage(tab.id,{channel:"autocontinue:watch:v1",type:"wake",epoch:record.epoch,request:result.request.kind},{frameId:0}));if(ack!==true)throw Error("Wake declined")}catch{report("Controller wake not confirmed",tab.id)}
