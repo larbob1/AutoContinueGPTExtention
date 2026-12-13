@@ -126,7 +126,7 @@ function findComposerTargets(document){
   }
   // A blank editor may show Voice instead of Send until text is inserted.
   // The subsequent Send lookup will resolve the newly available control.
-  return result(editor,preferred||idleScope||editor.parentElement||editor,[]);
+  return result(editor,idleScope||preferred||editor.parentElement||editor,[]);
  }
  // Less specific editor selectors still need a genuine chat association.
  const candidates=composerNodes(document,[
@@ -269,8 +269,8 @@ function readPage(document,env){
  const send=target.send||[];
  // A visible stop control anywhere on the page is positive evidence of
  // generation. A composer replacement must not conceal that evidence.
- const stop=composerNodes(document,composerStopSelectors);
- const streaming=all(".result-streaming,[data-is-streaming='true'],[data-streaming='true'],[data-message-author-role='assistant'][aria-busy='true']");
+ const stop=composerNodes(document,composerStopSelectors).filter(e=>composerInteractiveVisible(e)&&!e.closest("nav,aside,[role='dialog'],[aria-modal='true']"));
+ const streaming=all(".result-streaming,[data-is-streaming='true'],[data-streaming='true'],[data-message-author-role='assistant'][aria-busy='true']").filter(composerInteractiveVisible);
  const observedTurns=readConversationTurns(document,env.identity);
  const turns=observedTurns.map(({role,id,text})=>({role,id,text}));
  const last=observedTurns.at(-1);

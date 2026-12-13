@@ -9,7 +9,8 @@ function tests(decide){
  const b=decide(a.state,o,104000);
  check("healthy expired preparation can send",b.action==="send-start"&&b.state.phase==="verify");
  check("no duplicate send while uncertain",decide(b.state,o,105000).action==="wait");
- check("unready expired composer remains recovery eligible",decide(s,{...o,sendReady:false},103000).action==="new-chat");
+ const waiting=decide(s,{...o,sendReady:false},103000);
+ check("unready expired composer retains owned draft without navigation",waiting.action==="wait"&&waiting.state.phase==="prepare");
  check("active generation cannot be discarded",decide(s,{...o,busy:true},103000).action==="wait");
  check("unknown generation cannot send",decide(s,{...o,busy:undefined},103000).action==="wait");
  check("manual draft remains protected",decide(s,{...o,ownedDraft:false},103000).action==="wait");

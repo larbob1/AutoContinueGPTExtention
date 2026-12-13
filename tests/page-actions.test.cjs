@@ -27,7 +27,7 @@ function tests(createPageActions,classify){
  check("recognized delayed insertion can send",f.run("send-start",prep));
  for(const [name,interruption] of [
   ["manual input",f=>f.a.invalidate(prep)],
-  ["expired insertion",f=>f.advance(3001)],
+  ["expired insertion",f=>f.advance(15001)],
   ["document replacement",f=>f.change({documentId:"other"})],
   ["changed composer",f=>f.change({composerKey:"other"})],
   ["new user turn",f=>f.change({turns:[{role:"user",id:"new",text:"other"}]})],

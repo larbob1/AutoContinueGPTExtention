@@ -10,7 +10,7 @@ function raw(pathname="/c/one",{search="",online=true,editors=1,composer=true,lo
  const form=el(),editor=el(),wrap=el(),main=el(),u=el({"data-message-author-role":"user","data-message-id":"u"},"question"),a=el({"data-message-author-role":"assistant","data-message-id":"a"},"answer");
  editor.tagName="TEXTAREA";editor.value="";editor.closest=s=>composer&&s==="form"?form:null;
  wrap.querySelectorAll=()=>[el()];a.closest=s=>s.startsWith("[data-testid")?wrap:null;
- const doc={readyState:"complete",querySelector:s=>s==="main"?main:null,querySelectorAll:s=>s==="#prompt-textarea"?Array.from({length:editors},()=>editor):s==="main [data-message-author-role]"?[u,a]:s.includes("auth/login")&&login?[el()]:[]};
+ const doc={readyState:"complete",querySelector:s=>s==="main"?main:null,querySelectorAll:s=>s==="#prompt-textarea"?Array.from({length:editors},(_,i)=>i===0?editor:{...editor}):s==="main [data-message-author-role]"?[u,a]:s.includes("auth/login")&&login?[el()]:[]};
  return readPage(doc,{pathname,search,online,pageId:"doc:"+pathname,documentId:"doc",identity:()=>"editor"});
 }
 const obs=r=>classifyPage(r,settings);
@@ -20,7 +20,7 @@ assert.match(reason(raw("/settings")),/Unsupported/);
 assert.match(reason(raw("/c/one",{login:true})),/sign-in/);
 assert.match(reason(raw("/c/one",{editors:0})),/not found/);
 assert.match(reason(raw("/c/one",{editors:2})),/Multiple visible/);
-assert.match(reason(raw("/c/one",{composer:false})),/unrecognized/);
+assert.equal(raw("/c/one",{composer:false}).composerKnown,true);
 const scoped=raw("/g/g-p123/c/chat-1/");
 assert.equal(scoped.conversationKey,"/g/g-p123/c/chat-1");
 assert.equal(scoped.navigationAllowed,false);

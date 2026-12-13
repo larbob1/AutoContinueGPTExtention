@@ -116,7 +116,9 @@ function decide(state, obs, now) {
     // retain an owned draft and keep waiting for its real Send control.
     if(now>=state.deadline&&obs.busy===false){
       if(!obs.draft)return reset("Rechecking composer",idle);
-      return reset("Waiting for Send control",{deadline:now+t.prepareTimeoutMs});
+      if(obs.ownedDraft===true||state.replaceDraft!==true)return reset("Waiting for Send control",{deadline:now+t.prepareTimeoutMs});
+      // Explicit replacement permits reacquiring a draft whose editor was
+      // replaced; do not let an expired preparation block this recovery.
     }
     if(obs.busy!==false||obs.ready!==true||!obs.composerKey)return reset(now>=state.deadline&&obs.busy!==true?"Composer readiness deadline exceeded; review required":"waiting for composer");
     if(obs.draft&&!obs.ownedDraft&&!state.replaceDraft)return reset("unexpected draft");

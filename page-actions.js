@@ -3,12 +3,20 @@ let adapterSequence=0;
 const resolveComposerTargets=typeof module!=="undefined"&&module.exports?require("./page-observer.js").findComposerTargets:findComposerTargets;
 const resolveSubmissionCandidate=typeof module!=="undefined"&&module.exports?require("./page-observer.js").submissionCandidate:submissionCandidate;
 const matchRenderedPrompt=typeof module!=="undefined"&&module.exports?require("./page-observer.js").renderedPromptMatches:renderedPromptMatches;
-// Compare the exact role/identity/text of every observed turn without
-// serializing transcript text on every guard check. No hashing, truncation,
-// or cached DOM assumptions: changed historical content still blocks effects.
+// Exact snapshots are retained where needed to attribute a click or a
+// rejection. The normal action guard compares the current turn pair.
 function sameTurnEvidence(a,b){
  if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false;
  return a.every((t,i)=>t?.role===b[i]?.role&&t?.id===b[i]?.id&&t?.text===b[i]?.text);
+}
+function activeTurnEvidence(turns){
+ if(!Array.isArray(turns))return null;
+ const user=turns.findLast(t=>t?.role==="user");
+ const assistant=turns.findLast(t=>t?.role==="assistant");
+ return [user,assistant,turns.at(-1)].filter(Boolean);
+}
+function sameActiveTurnEvidence(a,b){
+ return sameTurnEvidence(activeTurnEvidence(a),activeTurnEvidence(b));
 }
 function copyTurnEvidence(turns){
  return Array.isArray(turns)?turns.map(t=>({role:t?.role,id:t?.id,text:t?.text})):null;
@@ -26,8 +34,8 @@ function createPageActions({read,classify,effects,clock=Date.now}){
   // Keep the comparison private; only the opaque revision leaves this adapter.
   const {turns,...rest}=raw;
   const signature=JSON.stringify(rest);
-  if(!lastSignature||signature!==lastSignature.metadata||!sameTurnEvidence(turns,lastSignature.turns)){
-   lastSignature={metadata:signature,turns:copyTurnEvidence(turns)};revision++;
+  if(!lastSignature||signature!==lastSignature.metadata||!sameActiveTurnEvidence(turns,lastSignature.turns)){
+   lastSignature={metadata:signature,turns:copyTurnEvidence(activeTurnEvidence(turns))};revision++;
   }
   // Reconcile a delayed site-side editor update only for our own recent
   // insertion into an empty composer, on the exact unchanged baseline.
@@ -36,11 +44,11 @@ function createPageActions({read,classify,effects,clock=Date.now}){
    const pending=op.pendingInsertion,now=clock();
    const expected=prior.expectedKind==="start"?prior.startingPrompt:prior.repeatingPrompt;
    const same=prior.phase==="prepare"&&prior.operationPage===op.pageId&&
-    expected===pending.prompt&&!manualInvalidated&&Number.isFinite(now)&&now>=pending.at&&now-pending.at<=3000&&
+    expected===pending.prompt&&!manualInvalidated&&Number.isFinite(now)&&now>=pending.at&&now-pending.at<=15000&&
     raw.pageId===op.pageId&&raw.documentId===op.documentId&&raw.composerKey===op.composerKey&&
     raw.online===true&&raw.supported===true&&raw.authenticated===true&&raw.pageLoaded===true&&raw.turnsKnown===true&&
     raw.generating===false&&raw.usageLimited===false&&raw.attachment===false&&!raw.manualInteraction&&!raw.error&&!raw.contextFull&&
-    sameTurnEvidence(raw.turns,pending.turns);
+    sameActiveTurnEvidence(raw.turns,pending.turns);
    if(!same||raw.draftText!==""&&raw.draftText!==expected)delete op.pendingInsertion;
    else if(raw.draftText===expected){op.owned=true;delete op.pendingInsertion}
   }
@@ -194,7 +202,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
    const after=read();
    if(op!==insertion||manualInvalidated)return true;
    const unchanged=after.pageId===op.pageId&&after.documentId===op.documentId&&after.composerKey===op.composerKey&&
-    after.turnsKnown===true&&sameTurnEvidence(after.turns,raw.turns);
+    after.turnsKnown===true&&sameActiveTurnEvidence(after.turns,raw.turns);
    op.owned=unchanged&&after.draftText===prompt;
    if(!op.owned&&unchanged&&raw.draftText===""&&after.draftText===""&&typeof raw.documentId==="string"&&raw.documentId&&Number.isFinite(at))
     op.pendingInsertion={at,prompt,turns:copyTurnEvidence(raw.turns)};
@@ -230,7 +238,7 @@ function createDomEffects({document,window,read,inputScope=createInputScope()}){
     latest.navigationAllowed===raw.navigationAllowed&&latest.navigationTarget===raw.navigationTarget&&
     latest.contextFull===raw.contextFull&&latest.error===raw.error&&
     JSON.stringify(latest.sendRejectionKeys||[])===JSON.stringify(raw.sendRejectionKeys||[])&&
-    sameTurnEvidence(latest.turns,raw.turns);
+    sameActiveTurnEvidence(latest.turns,raw.turns);
  }
  function current(raw,requireSend=false){
   const latest=read();

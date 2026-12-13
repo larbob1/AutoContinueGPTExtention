@@ -42,12 +42,16 @@ test("durable disabling proceeds while session-token revocation remains pending"
  gate.resolve();assert.equal((await stopping).enabled,false);
  assert.equal(tokens["autocontinue-live-lease-v1:"+ids[1]],null);
 });
-test("long transcript guard rejects a historical edit without serializing the transcript",()=>{
+test("long transcript guard ignores inactive history, but detects changes to the current turn",()=>{
  const prior={phase:"idle",startingPrompt:"start",repeatingPrompt:"next"};
- const raw={supported:true,authenticated:true,online:true,pageId:"p",documentId:"d",composerKey:"e",composerKnown:true,pageLoaded:true,turnsKnown:true,turns:[{role:"user",id:"u",text:"question"},{role:"assistant",id:"a",text:"x".repeat(100000)}],blankRoute:false,generating:false,completionMarker:true,draftText:"",attachment:false,usageLimited:false};
+ const raw={supported:true,authenticated:true,online:true,pageId:"p",documentId:"d",composerKey:"e",composerKnown:true,pageLoaded:true,turnsKnown:true,turns:[{role:"user",id:"old-u",text:"old question"},{role:"assistant",id:"old-a",text:"old answer"},{role:"user",id:"u",text:"question"},{role:"assistant",id:"a",text:"x".repeat(100000)}],blankRoute:false,generating:false,completionMarker:true,draftText:"",attachment:false,usageLimited:false};
  const adapter=createPageActions({read:()=>raw,classify:classifyPage,effects:{}});
  const before=adapter.observe(prior);
  assert.equal(adapter.observe(prior).guardToken,before.guardToken);
  raw.turns[0].text="edited";
+ assert.equal(adapter.observe(prior).guardToken,before.guardToken);
+ raw.turns=raw.turns.slice(2);
+ assert.equal(adapter.observe(prior).guardToken,before.guardToken);
+ raw.turns[0].text="changed current prompt";
  assert.notEqual(adapter.observe(prior).guardToken,before.guardToken);
 });
