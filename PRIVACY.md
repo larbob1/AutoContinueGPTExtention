@@ -1,0 +1,35 @@
+# Privacy and data handling (development candidate)
+
+Source-reviewed development candidate as of commit 2cb5af441be5eeada920c736783b4fdc167724f0. This document describes the current implementation, not a signed or published release. Review again if production code, permissions, or distribution requirements change.
+
+## Data used
+
+AutoContinue reads the visible ChatGPT conversation and composer on supported top-level pages to determine whether a response has completed, whether the next prompt can be submitted, and whether manual activity, attachments, or a service limit requires waiting.
+
+- Firefox local extension storage holds user-configured starting and repeating prompts, named saved prompts, draft replacement preference, per-tab run state, operation checkpoints, and progress metadata. Checkpoints can contain conversation paths and message identifiers needed to reconcile an interrupted response. Conversation response text is not intentionally persisted.
+- Firefox tab/session storage holds the extension's tab identity, active run leases, scheduling reservations, and watchdog metadata. The extension may retain local per-tab settings after the tab closes. A full browser restart requires explicit re-enabling.
+- Browser console diagnostics report status categories, and some background diagnostics include a numeric browser tab ID. They are not intended to include prompt contents, response text, or account credentials.
+- The extension inserts and submits user-configured prompts through ChatGPT's normal page controls. Submitted prompts are sent to ChatGPT by the website as part of normal use and are subject to the service's own data handling and account settings. The extension does not control that service's retention.
+
+## Network and permissions
+
+Inspection of the 14 production scripts found no direct network-request client, remote analytics endpoint, cookie-access API, or Firefox sync-storage use. The extension has no separate developer-operated server. This source inspection is not a runtime network capture and is not a blanket guarantee about the host website or browser.
+
+The manifest limits host permissions and top-level content scripts to the two supported ChatGPT origins. It requests:
+
+| Permission | Purpose |
+|---|---|
+| storage | Local settings, checkpoints, leases, and watchdog state |
+| sessions | Stable tab identity across supported tab restoration |
+| tabs | Identify supported tabs, dispatch internal health messages, handle tab closure |
+| alarms | Schedule independent progress monitoring |
+
+No credentials are requested by the extension. Do not put passwords, API keys, or other secrets into saved prompts.
+
+## User controls and retention
+
+Stop disables the current run and revokes its active lease. It does not erase saved prompts or remove data already submitted to ChatGPT. Saved prompt entries can be deleted through the panel. Local per-tab prompt records do not currently have a dedicated bulk-deletion control or automatic expiry. Removing the extension normally removes its extension storage, subject to Firefox's profile, uninstall, backup and development preferences. ChatGPT conversation deletion is managed separately through the service.
+
+## Before distribution
+
+Confirm the applicable Mozilla data collection and transmission declarations for the final build, including user-initiated prompt submissions through the host page. Do not interpret the absence of developer telemetry as an automatic determination of the correct declaration. Confirm the final privacy disclosure, extension identity, licensing and signing with the owner. This document does not establish compliance or replace Mozilla review.

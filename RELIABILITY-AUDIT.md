@@ -87,3 +87,7 @@ Added strict manifest and file allowlists, deterministic packaging, exact-conten
 
 ### Exact candidate installation
 Original deterministic package gate passed in run 49064127439. Added a real Firefox temporary install/uninstall test for the exact production archive, with unrelated-origin non-injection and checksum assertions. New test execution pending. This is not a live ChatGPT test or a signed production installation.
+
+
+### Candidate privacy inventory
+Source-reviewed all fourteen production scripts and documented local settings, identifiers, progress, permissions, normal host-page submission, and retention limitations. Exact production archive installation passed in run 49064275253. No runtime privacy certification or Mozilla declaration is inferred from source inspection.

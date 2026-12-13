@@ -18,7 +18,7 @@ Use [LIVE-VALIDATION.md](LIVE-VALIDATION.md) for the supervised acceptance recor
 - Verify actual recovery evidence for failed sends and redirects, or explicitly
   document conservative holds. A completely frozen browser or storage backend
   cannot be guaranteed recoverable by an extension.
-- Review data flows, privacy disclosures and Mozilla data-collection consent
+- Review [PRIVACY.md](PRIVACY.md), data flows, privacy disclosures and Mozilla data-collection consent
   requirements before signing. The manifest still has a development name, version
   and ID; determine whether to migrate the old extension's identity/settings.
 - Owner approval of final extension ID, version, licensing and distribution method.
