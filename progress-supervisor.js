@@ -106,11 +106,17 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
   }catch{try{report("Watchdog alarm initialization failed")}catch{}return false}
  }
  function retryAlarm(){
-  if(alarmConfirmed)return Promise.resolve(true);
   if(alarmAttempt)return alarmAttempt;
   if(alarmCreation)return Promise.resolve(false);
   const now=clock();
-  if(!Number.isFinite(now)||now<0||(lastAlarmAttempt!==null&&now-lastAlarmAttempt<60000))return Promise.resolve(false);
+  if(!Number.isFinite(now)||now<0)return Promise.resolve(false);
+  // A previously confirmed alarm may disappear while the background lives.
+  // Revalidate on ordinary activity every five minutes, without resetting
+  // a valid alarm. Failed checks retain the shorter retry interval.
+  const interval=alarmConfirmed?300000:60000;
+  if(lastAlarmAttempt!==null&&now>=lastAlarmAttempt&&now-lastAlarmAttempt<interval)return Promise.resolve(alarmConfirmed);
+  // A wall-clock rollback should not suppress maintenance indefinitely.
+
   lastAlarmAttempt=now;
   const attempt=ensureAlarm().then(ok=>{alarmConfirmed=ok;return ok});
   alarmAttempt=attempt;

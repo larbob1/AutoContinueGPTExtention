@@ -63,3 +63,7 @@ Prevented removal or replacement of an accepted starter identity while the respo
 
 ### Crash gate and continuous-gap endurance
 Abrupt crash recovery passed independently in runs 49062239711 and 49062369469. Added fixture-only completion timestamp accounting, five-minute maximum gap assertions including start and end, and optional 120-minute offline endurance. New gate execution pending. The earlier 35-minute success does not retroactively establish the stronger gap assertion. No live service used.
+
+
+### Confirmed alarm integrity
+Periodic activity-triggered revalidation now detects a subsequently missing or malformed alarm without replacing a valid one. 10 new assertions passed. No independent repair is possible if the alarm disappears and all browser activity ceases.
