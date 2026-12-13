@@ -59,7 +59,7 @@ def main():
 
                     js("document.querySelector('form').hidden = true")
                     enabled("enable").click()
-                    status_contains("unavailable")
+                    status_contains("message editor not found")
                     time.sleep(5)
                     assert sent() == 0, "Submission without composer"
                     print("Missing composer protected", flush=True)
