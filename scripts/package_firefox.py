@@ -24,9 +24,11 @@ def build(root, output):
     # Fail closed on unexpected manifest capabilities, scripts or origins.
     expected = {"manifest_version", "name", "version", "description",
                 "browser_specific_settings", "permissions", "host_permissions",
-                "background", "content_scripts"}
+                "background", "content_scripts", "action"}
     if set(manifest) != expected or manifest["manifest_version"] != 3:
         raise ValueError("Unexpected manifest structure")
+    if manifest["action"] != {"default_title": "AutoContinue: Stop current tab"}:
+        raise ValueError("Unexpected toolbar action")
     if set(manifest["permissions"]) != {"storage", "sessions", "tabs", "alarms"}:
         raise ValueError("Unexpected permissions")
     if manifest["host_permissions"] != HOSTS:
