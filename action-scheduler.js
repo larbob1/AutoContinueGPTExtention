@@ -41,6 +41,9 @@ function createActionScheduler({storage,clock=Date.now,windowMs=5000,waiterTtlMs
   return serial(async()=>{
    if(!validOwner(owner))throw Error("Invalid scheduler owner");
    const {state}=await load();if(!state)return false;
+   // An absent or expired waiter needs no mutation. Expired entries are
+   // filtered again on every future load, and never grant an action.
+   if(!state.waiters.some(w=>w.owner===owner))return true;
    state.waiters=state.waiters.filter(w=>w.owner!==owner);
    // Do not revoke an active reservation early: its original effect may
    // still be in flight. Cancel only future queue membership.

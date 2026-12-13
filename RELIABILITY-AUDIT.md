@@ -75,3 +75,7 @@ The supervisor rejects stale discovery/health results for closed tabs and coales
 
 ### Scheduler request expiry before mutation
 Stopped, closed and expired requests are rejected before touching scheduler state when still queued or awaiting a read. 10 new assertions passed. Already-started mutations remain serialized until actual settlement; no force-unlock or early release is introduced.
+
+
+### Avoiding unnecessary scheduler cancellation writes
+Cancellation of absent or expired waiters is read-only, while actual removal remains serialized and durable. 11 new assertions passed. The cancellation fault fixture explicitly creates a waiter so it still exercises the intended write failure. Unsettled shared mutations remain unresolved.

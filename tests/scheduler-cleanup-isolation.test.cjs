@@ -18,6 +18,8 @@ async function tests(createStore,createFirefoxBridge,createActionScheduler){
  const [a,c]=await Promise.all([arm(1),arm(2)]);
  const g=await call(1,"acquireAction",{epoch:a.epoch,revision:a.revision});check("initial reservation confirmed",g.expiresAt===6000);
  check("second tab queued without early grant",await call(2,"acquireAction",{epoch:c.epoch,revision:c.revision})===null);
+ // A real queued waiter is necessary to exercise a cancellation write.
+ if(await call(1,"acquireAction",{epoch:a.epoch,revision:a.revision})!==null)throw Error("Unexpected early grant");
  hold=true;const s=call(1,"stop");await started;
  const off=await settled(s);check("Stop acknowledged despite stalled cancellation",!off.enabled&&tokens["autocontinue-live-lease-v1:"+ids[1]]===null);
  check("revoked lease denied during stalled scheduler",!(await settled(call(1,"authorize",{epoch:a.epoch,revision:off.revision}))));
