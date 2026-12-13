@@ -12,7 +12,7 @@ function progressWatch(state,obs,now){
  // Sequence is issued only for a newly verified completed response belonging to this lease.
  // An already present answer, a click, a new chat, or partial streaming is not progress.
  const c=obs.completion;
- const accepted=!!(same&&c?.verified===true&&c.epoch===next.epoch&&Number.isSafeInteger(c.sequence)&&c.sequence>next.lastSequence&&Number.isFinite(c.completedAt)&&c.completedAt>next.lastProgressAt&&c.completedAt<=now);
+ const accepted=!!(same&&c?.verified===true&&c.epoch===next.epoch&&Number.isSafeInteger(c.sequence)&&c.sequence>next.lastSequence&&Number.isFinite(c.completedAt)&&c.completedAt>=next.lastProgressAt&&c.completedAt<=now);
  if(accepted){
   next.lastSequence=c.sequence;next.lastProgressAt=c.completedAt;next.lastRequestAt=null;next.lastRequest=null;next.criticalRecorded=false;
  }

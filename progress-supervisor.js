@@ -43,7 +43,7 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
        prior.lastClock>=prior.lastProgressAt&&prior.lastProgressAt<=progress.lastProgressAt&&
        Number.isSafeInteger(prior.lastSequence)&&prior.lastSequence>=0&&prior.lastSequence<=progress.sequence&&
        (prior.lastSequence!==progress.sequence||prior.lastProgressAt===progress.lastProgressAt)&&
-       (prior.lastSequence===progress.sequence||prior.lastProgressAt<progress.lastProgressAt)&&
+       (prior.lastSequence===progress.sequence||prior.lastProgressAt<=progress.lastProgressAt)&&
        (prior.lastRequestAt===null||Number.isFinite(prior.lastRequestAt)&&prior.lastRequestAt>=0&&prior.lastRequestAt<=prior.lastClock)&&
        typeof prior.criticalRecorded==="boolean";
     const rebuilding=same&&!validPrior;
@@ -63,7 +63,13 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
     const initial=validPrior?prior:{epoch:record.epoch,startedAt:progress.startedAt,lastProgressAt:progress.lastProgressAt,lastClock:Math.min(now,progress.lastProgressAt),lastSequence:progress.sequence,lastRequestAt:null,lastRequest:null,criticalRecorded:false};
     if(progress.sequence>initial.lastSequence)obs.completion={verified:true,epoch:record.epoch,sequence:progress.sequence,completedAt:progress.lastProgressAt};
     if(rebuilding)obs.serviceReady=false;
-    const result=watch(initial,obs,now);
+    // Health is sampled asynchronously; compare its heartbeat against the
+    // evaluation time, not the earlier state-read time.
+    const evaluatedAt=clock();
+    if(!Number.isFinite(evaluatedAt)||evaluatedAt<now){
+      report("Watchdog clock reversed during health check",tab.id);return;
+    }
+    const result=watch(initial,obs,evaluatedAt);
     // Emit a critical incident even if its deduplication record cannot be saved.
     // A failed write may cause a repeated warning, which is safer than silence.
     if(result.newIncident)report("Critical: 30 minutes without verified response",tab.id);
