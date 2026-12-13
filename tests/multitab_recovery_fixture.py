@@ -16,7 +16,7 @@ window.backgroundCalls=[];window.browser={runtime:{onMessage:{addListener(fn){wi
 </script>'''
 async def main():
     async with async_playwright() as p:
-        browser=await p.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+        browser=await p.chromium.launch(executable_path=os.environ.get('CHROMIUM'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
         ctx=await browser.new_context(); pages={}; disk={}; tokens={i:f"offline-fixture-{i}" for i in range(3)}
         async def popup(id):
             ui=await ctx.new_page()

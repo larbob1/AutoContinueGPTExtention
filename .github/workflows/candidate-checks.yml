@@ -1,0 +1,48 @@
+name: Candidate package and offline checks
+on:
+  push:
+    branches: [candidate/recovery-0.2.2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          node --check background.js
+          node --check loop.js
+          node --check popup.js
+          node tests/recovery-handoff.test.cjs
+          node tests/recovery-loop.test.cjs
+          python scripts/package_firefox.py
+          python scripts/package_firefox.py --output /tmp/second.xpi
+          cmp dist/autocontinue-dev.xpi /tmp/second.xpi
+          cd dist
+          sha256sum -c autocontinue-dev.xpi.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-autocontinue-candidate
+          path: dist/
+          if-no-files-found: error
+  offline-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install playwright==1.57.0
+          python -m playwright install --with-deps chromium
+          python scripts/package_firefox.py
+          python tests/multitab_recovery_fixture.py dist/autocontinue-dev.xpi
