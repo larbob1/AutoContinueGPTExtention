@@ -83,3 +83,7 @@ Cancellation of absent or expired waiters is read-only, while actual removal rem
 
 ### Candidate packaging gate
 Added strict manifest and file allowlists, deterministic packaging, exact-content verification, checksum, and negative package tests. The unsigned development candidate is not release approval; Mozilla signing, data consent review, live tests and owner version/identity decisions remain outstanding.
+
+
+### Exact candidate installation
+Original deterministic package gate passed in run 49064127439. Added a real Firefox temporary install/uninstall test for the exact production archive, with unrelated-origin non-injection and checksum assertions. New test execution pending. This is not a live ChatGPT test or a signed production installation.

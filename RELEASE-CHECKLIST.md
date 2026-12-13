@@ -10,6 +10,7 @@ development artifact after Node regression and package checks pass. Browser test
 results are separate gates; a packaging artifact is not evidence of live compatibility.
 
 ## Before public release
+Use [LIVE-VALIDATION.md](LIVE-VALIDATION.md) for the supervised acceptance record. The package CI gate now also temporarily installs and uninstalls the exact unsigned production candidate in disposable Firefox, checks its ID and checksum, and verifies no injection on the unrelated loopback origin.
 - Freeze a candidate commit; require every reliability job and the strengthened
   endurance test to pass on the chosen candidate.
 - Run the two-hour offline test and a supervised live Firefox validation. Respect
