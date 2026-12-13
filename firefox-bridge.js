@@ -3,8 +3,15 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
  const key="autocontinue-tab-identity-v1",prefix="autocontinue-live-lease-v1:";
  const claims=new Map(),blocked=new Set(),stopVersions=new Map(),pendingStops=new Map(),pendingCommands=new Map();
  const closedTabs=new Set(),pendingRemovals=new Map();
- let queue=Promise.resolve(),libraryQueue=Promise.resolve();
- const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
+ let identityQueue=Promise.resolve(),libraryQueue=Promise.resolve();
+ const tabQueues=new Map();
+ const serialIdentity=fn=>{const p=identityQueue.then(fn);identityQueue=p.catch(()=>{});return p};
+ function serial(tab,fn){
+  const job=(tabQueues.get(tab)||Promise.resolve()).then(fn),tail=job.catch(()=>{});
+  tabQueues.set(tab,tail);
+  tail.then(()=>{if(tabQueues.get(tab)===tail)tabQueues.delete(tab)});
+  return job;
+ }
  const serialLibrary=fn=>{const p=libraryQueue.then(fn);libraryQueue=p.catch(()=>{});return p};
  const allowed=url=>typeof url==="string"&&/^https:\/\/(?:chatgpt\.com|chat\.openai\.com)(?:\/|$)/.test(url);
  const fail=code=>{const error=Error(code);error.diagnosticCode=code;throw error};
@@ -66,11 +73,16 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
    // Local admission gate is immediate, even when the durable queue is stalled.
    for(const [id,owner] of claims)if(owner===tab)blocked.add(id);
   }else if(guarded&&!current())return Promise.reject(Error("Stop pending"));
-  const admitted=serial(async()=>{
+  const admitted=serial(tab,async()=>{
    fresh();
    if(closedTabs.has(tab)&&message.type!=="stop")fail("TAB_CLOSED");
    if(guarded&&!current())throw Error("Stop superseded action");
-   const {id,tabId}=await identity(sender);
+   const {id,tabId}=await serialIdentity(()=>{
+    fresh();
+    if(closedTabs.has(tab)&&message.type!=="stop")fail("TAB_CLOSED");
+    if(guarded&&!current())throw Error("Stop superseded action");
+    return identity(sender);
+   });
    fresh();
    if(closedTabs.has(tab)&&message.type!=="stop")fail("TAB_CLOSED");
    if(guarded&&!current())throw Error("Stop superseded action");
@@ -135,8 +147,8 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
   closedTabs.add(tabId);
   stopVersions.set(tabId,(stopVersions.get(tabId)||0)+1);
   for(const [id,owner] of claims)if(owner===tabId)blocked.add(id);
-  const job=serial(async()=>{
-   for(const [id,owner] of claims)if(owner===tabId){
+  const job=serial(tabId,async()=>{
+   for(const [id,owner] of [...claims])if(owner===tabId){
     blocked.add(id);
     // Retain the claim on uncertain cleanup so a subsequent notification
     // can retry revocation without racing a new owner.

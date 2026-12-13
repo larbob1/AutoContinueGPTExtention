@@ -12,7 +12,7 @@ async function tests(createFirefoxBridge){
  pause();const first=outcome(call("read"));await started;
  const many=await Promise.all(Array.from({length:100},()=>outcome(call("read"))));
  check("100 retries rejected without queue accumulation",many.every(x=>x.code==="COMMAND_PENDING")&&reads===1);
- const arm=outcome(call("arm",{revision:0},2));now+=6000;release();
+ const arm=outcome(call("arm",{revision:0},1));now+=6000;release();
  check("expired in-flight read is not reported as fresh",(await first).code==="COMMAND_EXPIRED");
  check("expired queued arm never mutates",(await arm).code==="COMMAND_EXPIRED"&&arms===0);
  check("fresh read admitted after settlement",(await call("read")).enabled===false);

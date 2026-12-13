@@ -31,3 +31,7 @@ The optional preset library now has a separate serialized storage and bridge lan
 
 ### Authoritative storage lane separation (first stage)
 Local store transactions are now ordered per tab record, with independent preset library access. 12 new assertions passed. Global bridge admission/dispatch is unchanged in this stage, so end-to-end isolation and globally stalled backend recovery remain unresolved.
+
+
+### Authoritative bridge lane separation (second stage)
+Per-browser-tab command and close-cleanup lanes now complement per-record store lanes. Shared identity admission and global action reservation remain serialized. 14 integrated assertions passed, including unrelated authorization and durable Stop during a pending authoritative write. Full browser validation of this change remains pending. The earlier 35-minute endurance run 49055968167 passed, with 150 verified healthy responses and correct zero-progress incident detection in the blocked fixture.
