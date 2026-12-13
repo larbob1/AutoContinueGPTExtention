@@ -31,22 +31,43 @@ def seed_package(path):
         "version": "9.0.0",
         "browser_specific_settings": {"gecko": {"id": LEGACY_ID}},
         "permissions": ["storage"],
+        "background": {"scripts": ["seed-background.js"]},
         "host_permissions": ["http://127.0.0.1/*"],
         "content_scripts": [{"matches": ["http://127.0.0.1/*"],
                              "js": ["seed.js"], "all_frames": False}]
     }
     seed = {"agentPresets:v1": {"revision": 7, "items": [
         {"id": PRESET_ID, "label": PRESET_NAME, "prompt": PRESET_TEXT}]}}
+    # Session storage is not exposed to content scripts by default.
+    # The disposable background listener accepts one fixed synthetic seed,
+    # scoped to the fixture's top-level loopback origin.
+    background = """
+browser.runtime.onMessage.addListener((message,sender)=>{
+  if(message?.type!=="offline-upgrade-seed"||
+     sender.frameId!==0||!/^http:\\/\\/127\\.0\\.0\\.1:\\d+\\//.test(sender.url||""))
+    return undefined;
+  return (async()=>{
+    await browser.storage.local.set(SEED);
+    const sentinel={"armedRun:v1:tab:1":{enabled:true}};
+    await browser.storage.session.set(sentinel);
+    const local=await browser.storage.local.get("agentPresets:v1");
+    const session=await browser.storage.session.get("armedRun:v1:tab:1");
+    return {local:JSON.stringify(local)===JSON.stringify(SEED),
+            session:session["armedRun:v1:tab:1"]?.enabled===true};
+  })();
+});
+""".replace("SEED", json.dumps(seed))
     script = """
 (async()=>{
-  await browser.storage.local.set(SEED);
-  await browser.storage.session.set({"armedRun:v1:tab:1":{enabled:true}});
+  const result=await browser.runtime.sendMessage({type:"offline-upgrade-seed"});
+  if(result?.local!==true||result?.session!==true)throw Error("Seed not confirmed");
   document.documentElement.setAttribute("data-offline-seed-ready","yes");
 })().catch(()=>{document.documentElement.setAttribute("data-offline-seed-ready","error")});
-""".replace("SEED", json.dumps(seed))
+"""
     with ZipFile(path, "w") as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
         archive.writestr("seed.js", script)
+        archive.writestr("seed-background.js", background)
 
 
 def upgrade_package(directory):
@@ -83,8 +104,14 @@ def main():
                     assert driver.install_addon(str(seed), temporary=True) == LEGACY_ID
                     driver.get(url)
                     wait = WebDriverWait(driver, 40)
-                    wait.until(lambda d: d.execute_script(
-                        "return document.documentElement.dataset.offlineSeedReady") == "yes")
+                    def seed_ready(d):
+                        status = d.execute_script(
+                            "return document.documentElement.dataset.offlineSeedReady")
+                        if status == "error":
+                            raise AssertionError("Offline seed failed: both storage writes must be confirmed")
+                        return status == "yes"
+
+                    wait.until(seed_ready)
                     # Replace in place, not uninstall/reinstall: preserve the
                     # browser's same-ID storage namespace or fail the rehearsal.
                     assert driver.install_addon(str(upgrade), temporary=True) == LEGACY_ID
