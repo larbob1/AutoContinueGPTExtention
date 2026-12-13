@@ -23,10 +23,31 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
    try{
     if(pendingWrites.has(key)){report("Watchdog monitor write still pending",tab.id);return}
     const record=await deadline(()=>bridge.handle({type:"read"},{tab,frameId:0,url:tab.url}));
-    if(!record?.enabled){await monitorWrite(key,()=>api.storage.session.remove(key));return}
-    const progress=record.progress;
-    if(!progress||progress.epoch!==record.epoch||!Number.isFinite(progress.lastProgressAt))return;
-    const prior=(await deadline(()=>api.storage.session.get(key)))[key],now=clock();
+    if(record?.enabled===false){await monitorWrite(key,()=>api.storage.session.remove(key));return}
+    if(record?.enabled!==true||typeof record.epoch!=="string"||!record.epoch){report("Watchdog authoritative state unavailable",tab.id);return}
+    const progress=record.progress,now=clock();
+    if(!progress||progress.epoch!==record.epoch||!Number.isSafeInteger(progress.sequence)||progress.sequence<0||
+       !Number.isFinite(progress.startedAt)||progress.startedAt<0||!Number.isFinite(progress.lastProgressAt)||
+       progress.lastProgressAt<progress.startedAt||!Number.isFinite(now)||now<progress.lastProgressAt){
+      report("Watchdog durable progress invalid or clock reversed",tab.id);return;
+    }
+    const prior=(await deadline(()=>api.storage.session.get(key)))[key];
+    const same=prior?.epoch===record.epoch;
+    if(same&&Number.isFinite(prior.lastClock)&&now<prior.lastClock){
+      report("Watchdog clock reversed; monitoring paused until consistent",tab.id);return;
+    }
+    // A corrupted secondary monitor is not authoritative. Rebuild only
+    // from validated durable progress, without allowing an advisory wake.
+    const validPrior=same&&Number.isFinite(prior.lastClock)&&Number.isFinite(prior.lastProgressAt)&&
+       prior.startedAt===progress.startedAt&&prior.lastProgressAt>=progress.startedAt&&
+       prior.lastClock>=prior.lastProgressAt&&prior.lastProgressAt<=progress.lastProgressAt&&
+       Number.isSafeInteger(prior.lastSequence)&&prior.lastSequence>=0&&prior.lastSequence<=progress.sequence&&
+       (prior.lastSequence!==progress.sequence||prior.lastProgressAt===progress.lastProgressAt)&&
+       (prior.lastSequence===progress.sequence||prior.lastProgressAt<progress.lastProgressAt)&&
+       (prior.lastRequestAt===null||Number.isFinite(prior.lastRequestAt)&&prior.lastRequestAt>=0&&prior.lastRequestAt<=prior.lastClock)&&
+       typeof prior.criticalRecorded==="boolean";
+    const rebuilding=same&&!validPrior;
+    if(rebuilding)report("Watchdog monitor inconsistent; rebuilding from durable progress",tab.id);
     // Monitoring is independent of the content loop. The controller provides
     // a fresh, restricted health observation only when it can respond.
     let health=null;
@@ -39,9 +60,9 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
       serviceHold:record.checkpoint?.state?.serviceHold===true,manualInteraction:valid&&health.manualInteraction===true,
       attachment:valid&&health.attachment===true,protectedDraft:valid&&health.protectedDraft===true};
     // Start from durable progress, not from the first alarm after a restart.
-    const same=prior?.epoch===record.epoch;
-    const initial=same?prior:{epoch:record.epoch,startedAt:progress.startedAt,lastProgressAt:progress.lastProgressAt,lastClock:Math.min(now,progress.lastProgressAt),lastSequence:progress.sequence,lastRequestAt:null,lastRequest:null,criticalRecorded:false};
+    const initial=validPrior?prior:{epoch:record.epoch,startedAt:progress.startedAt,lastProgressAt:progress.lastProgressAt,lastClock:Math.min(now,progress.lastProgressAt),lastSequence:progress.sequence,lastRequestAt:null,lastRequest:null,criticalRecorded:false};
     if(progress.sequence>initial.lastSequence)obs.completion={verified:true,epoch:record.epoch,sequence:progress.sequence,completedAt:progress.lastProgressAt};
+    if(rebuilding)obs.serviceReady=false;
     const result=watch(initial,obs,now);
     // Emit a critical incident even if its deduplication record cannot be saved.
     // A failed write may cause a repeated warning, which is safer than silence.
