@@ -59,3 +59,7 @@ Added an independent abrupt-crash variant of the disposable profile restart harn
 
 ### Accepted starter pin integrity
 Prevented removal or replacement of an accepted starter identity while the response phase is ongoing. 11 new assertions passed and the original accepted-starter reload regression remains intact. This does not solve unobserved starter acceptance before navigation.
+
+
+### Crash gate and continuous-gap endurance
+Abrupt crash recovery passed independently in runs 49062239711 and 49062369469. Added fixture-only completion timestamp accounting, five-minute maximum gap assertions including start and end, and optional 120-minute offline endurance. New gate execution pending. The earlier 35-minute success does not retroactively establish the stronger gap assertion. No live service used.

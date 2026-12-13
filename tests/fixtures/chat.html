@@ -22,6 +22,7 @@ const clearDraft=()=>{if(editor.tagName==="TEXTAREA")editor.value="";else editor
 let n=0,busy=false;
 window.fixtureDocumentId=crypto.randomUUID();
 window.sent=[];
+window.completedAt=[];
 const reloadKey="offline-reload-fixture-v1";
 let saved=reloadTest&&location.pathname==="/c/reload-fixture"?JSON.parse(sessionStorage.getItem(reloadKey)||"null"):null;
 function persist(){if(reloadTest)sessionStorage.setItem(reloadKey,JSON.stringify({sent:window.sent,turns:[...conversation.querySelectorAll("[data-message-author-role]")].map(e=>({role:e.dataset.messageAuthorRole,id:e.dataset.messageId,text:e.textContent})),busy}));}
@@ -34,7 +35,8 @@ function turn(role,text,id){
 function completed(id){
  const a=turn("assistant","Synthetic completed response "+n,id);
  const copy=document.createElement("button");copy.type="button";copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
- busy=false;button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();persist();
+ busy=false;button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();
+ window.completedAt.push(Date.now());persist();
 }
 if(saved){
  window.sent=saved.sent;n=window.sent.length;
