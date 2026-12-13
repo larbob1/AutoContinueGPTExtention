@@ -24,14 +24,24 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   }
  };
  const runtime=makeRuntime({id,store:proxy,observe:s=>adapter.observe(s),execute:(a,c)=>!disposed&&!localStop&&record?.enabled===true&&c.epoch===epoch?adapter.execute(a,c):false,prepareIntent:(a,c)=>adapter.prepareIntent(a,c),onStatus:report});
- async function refresh(){const g=generation;const [r,l]=await Promise.all([store.read(id),store.listPresets()]);if(g!==generation||disposed)return;library=l;bind(r)}
+ async function refresh(){
+  const g=generation,r=await store.read(id);
+  if(g!==generation||disposed)return;
+  bind(r);
+  // Active runs already have durable prompt settings. Never make their
+  // startup or Stop depend on the optional saved-prompt library.
+  if(r.enabled||stopPending)return;
+  const l=await store.listPresets();
+  if(g!==generation||disposed)return;
+  library=l;draw();
+ }
  function tick(){
   if(disposed)return Promise.resolve();
   if(tickPromise)return tickPromise;
   if(uiBusy&&!stopPending)return Promise.resolve();
   tickPromise=(async()=>{
-   if(!record||!library){await refresh();if(!record||!library)return}
    if(stopPending){await runtime.tick();const r=await store.read(id);if(!r.enabled){stopPending=false;bind(r);report("Off")}return}
+   if(!record||(!record.enabled&&!library)){await refresh();if(!record||(!record.enabled&&!library))return}
    if(localStop)return;
    const healthy=await runtime.tick();if(healthy!==false)heartbeatAt=clock();
   })().catch(error=>report("State unavailable; will retry"+(typeof error?.diagnosticCode==="string"&&/^[A-Z_]{1,40}$/.test(error.diagnosticCode)?" ["+error.diagnosticCode+"]":""))).finally(()=>{tickPromise=null});
@@ -52,7 +62,9 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
    if(tickPromise)await tickPromise;
    if(g!==generation||disposed)throw Error("Action cancelled");
    await refresh();
-   if(g!==generation||disposed||!record||!library)throw Error("State unavailable");
+   if(g!==generation||disposed||!record)throw Error("State unavailable");
+   if(record.enabled)throw Error("Stop before editing or enabling");
+   if(!library)throw Error("Saved prompt library unavailable");
    let preset;
    if(type==="enable"){
     if(record.enabled)throw Error("Already active");
