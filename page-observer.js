@@ -61,15 +61,28 @@ function classifyPage(raw,prior,operation={}){
 const composerSendSelectors=["button[data-testid='send-button']","button[aria-label='Send prompt' i]","button[aria-label='Send message' i]","button[aria-label='Send' i]"];
 const composerStopSelectors=["button[data-testid='stop-button']","button[data-testid='stop-generating-button']","button[aria-label*='stop generating' i]","button[aria-label*='stop streaming' i]","button[aria-label='Stop response' i]","#composer-submit-button[aria-label='Stop' i]"];
 function composerVisible(e){return !!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']")}
+// A layout rectangle alone is not proof that an interactive control is
+// visible. Inactive composers can remain mounted with CSS visibility or
+// opacity hiding them. Do not confuse offscreen (scrolled) with hidden.
+function composerInteractiveVisible(e){
+ if(!composerVisible(e)||e.closest("[inert]"))return false;
+ const view=e.ownerDocument?.defaultView;
+ if(typeof view?.getComputedStyle!=="function")return true;
+ for(let p=e;p;p=p.parentElement){
+  const style=view.getComputedStyle(p);
+  if(style.display==="none"||style.visibility==="hidden"||style.visibility==="collapse"||style.opacity==="0"||style.contentVisibility==="hidden")return false;
+ }
+ return true;
+}
 function composerNodes(root,selectors){
  return [...new Set(selectors.flatMap(s=>Array.from(root.querySelectorAll(s)).filter(composerVisible)))];
 }
 function findComposerTargets(document){
- const primary=Array.from(document.querySelectorAll("#prompt-textarea")).filter(composerVisible);
+ const primary=Array.from(document.querySelectorAll("#prompt-textarea")).filter(composerInteractiveVisible);
  const isEditor=e=>!!e&&!e.disabled&&!e.readOnly&&(e.tagName==="TEXTAREA"||e.isContentEditable===true);
  const scope=e=>e.closest("[data-type='unified-composer']")||e.closest("[data-chatgpt-composer]")||e.closest("form");
  const result=(editor,composer)=>{
-  const buttons=composerNodes(composer,composerSendSelectors);
+  const buttons=composerNodes(composer,composerSendSelectors).filter(composerInteractiveVisible);
   return {editor,composer,send:buttons,button:buttons.length===1?buttons[0]:null,problem:null};
  };
  if(primary.length>1)return {problem:"editor-ambiguous"};
@@ -86,7 +99,7 @@ function findComposerTargets(document){
   "[data-type='unified-composer'] [contenteditable='true']",
   "[data-type='unified-composer'] textarea","[data-chatgpt-composer] [contenteditable='true']",
   "[data-chatgpt-composer] textarea"
- ]).filter(e=>isEditor(e)&&!e.closest("[data-message-author-role],nav,aside,[role='dialog'],[aria-modal='true']"));
+ ]).filter(e=>composerInteractiveVisible(e)&&isEditor(e)&&!e.closest("[data-message-author-role],nav,aside,[role='dialog'],[aria-modal='true']"));
  const scoped=candidates.map(editor=>({editor,composer:scope(editor)})).filter(({editor,composer})=>{
   if(!composer)return false;
   if(editor.closest("[data-type='unified-composer']")||editor.closest("[data-chatgpt-composer]"))return true;

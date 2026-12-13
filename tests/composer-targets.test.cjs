@@ -14,6 +14,20 @@ const another={...editor};
 assert.equal(findComposerTargets({...doc,querySelectorAll:s=>s.includes("ProseMirror")?[editor,another]:[]}).problem,"editor-ambiguous");
 const hidden={...editor,getClientRects:()=>[]};
 assert.equal(findComposerTargets({...doc,querySelectorAll:s=>s.includes("ProseMirror")?[hidden]:[]}).problem,"editor-missing");
+const cssView={getComputedStyle:e=>e.style||{}};
+const cssHidden={...editor,ownerDocument:{defaultView:cssView},style:{visibility:"hidden"}};
+const hiddenParent={style:{opacity:"0"}};
+const ancestorHidden={...editor,ownerDocument:{defaultView:cssView},parentElement:hiddenParent};
+const inert={...editor,closest:s=>s==="[inert]"?form:editor.closest(s)};
+for(const inactive of [cssHidden,ancestorHidden,inert]){
+ assert.equal(findComposerTargets({...doc,querySelectorAll:s=>s.includes("ProseMirror")?[inactive]:[]}).problem,"editor-missing");
+ assert.equal(findComposerTargets({...doc,querySelectorAll:s=>s.includes("ProseMirror")?[inactive,editor]:[]}).editor,editor);
+}
+const hiddenSend={...button,ownerDocument:{defaultView:cssView},style:{opacity:"0"}};
+const hiddenSendForm={...form,querySelectorAll:s=>s.includes("Send prompt")?[hiddenSend]:[]};
+const hiddenSendEditor={...editor,closest:s=>s==="[data-chatgpt-composer]"?hiddenSendForm:null};
+const hiddenSendDoc={...doc,querySelectorAll:s=>s.includes("ProseMirror")?[hiddenSendEditor]:[]};
+assert.equal(findComposerTargets(hiddenSendDoc).button,null);
 const historical={...editor,closest:s=>s.includes("data-message-author-role")?form:editor.closest(s)};
 assert.equal(findComposerTargets({...doc,querySelectorAll:s=>s.includes("ProseMirror")?[historical]:[]}).problem,"editor-missing");
 const unscoped={...editor,closest:()=>null};
