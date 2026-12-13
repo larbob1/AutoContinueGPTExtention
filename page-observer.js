@@ -29,9 +29,14 @@ function classifyPage(raw,prior,operation={}){
  const expected=prior.expectedKind==="start"?prior.startingPrompt:prior.repeatingPrompt;
  const exact=typeof expected==="string"&&expected.length>0&&raw.draftText===expected;
  const owned=operation.pageId===raw.pageId&&operation.composerKey===raw.composerKey&&operation.owned===true&&exact;
- // Match the first user turn directly after the captured baseline, not
- // merely the newest turn whose text happens to equal the expected prompt.
- const candidate=known&&operation.baselineKnown===true?submissionCandidate(turns,operation.baselineUserId,operation.baselineAssistantId):null;
+ // Initial acceptance still requires the exact adjacent baseline. Once
+ // acceptance has already been observed, the adapter can pin that user
+ // identity in the same document, even if older history is virtualized.
+ // Never infer this pin merely from matching text.
+ const pinned=known&&typeof operation.confirmedUserId==="string"&&!!operation.confirmedUserId&&
+  typeof operation.documentId==="string"&&!!operation.documentId&&operation.documentId===raw.documentId&&
+  operation.pageId===raw.pageId&&user?.id===operation.confirmedUserId;
+ const candidate=pinned?user:known&&operation.baselineKnown===true?submissionCandidate(turns,operation.baselineUserId,operation.baselineAssistantId):null;
  const matching=known&&operation.submitted===true&&!!user&&candidate?.role==="user"&&candidate.id===user.id&&user.id!==operation.baselineUserId&&renderedPromptMatches(user.text,expected)&&operation.pageId===raw.pageId;
  const accepted=matching&&raw.draftText==="";
  // Distinguish actual send failures from observation failures without
@@ -178,9 +183,24 @@ function readConversationTurns(document,identity){
    .map(s=>Array.from(body.querySelectorAll(s)).filter(composerVisible)).find(nodes=>nodes.length===1)?.[0]||body:body;
   return {role:r,id,text:content.innerText??content.textContent??"",container,root};
  });
+ // Mixed role selectors can find sibling wrappers for a single message.
+ // Coalesce only identical role, explicit website ID and rendered text
+ // within the very same physical turn container. Distinct containers or
+ // conflicting content remain separate, even if the website repeats IDs.
+ const canonical=[],seenByContainer=new Map();
+ for(const e of entries){
+  if(e.id&&e.container&&e.container!==e.root){
+   let seen=seenByContainer.get(e.container);
+   if(!seen){seen=new Set();seenByContainer.set(e.container,seen)}
+   const key=JSON.stringify([e.role,e.id,e.text]);
+   if(seen.has(key))continue;
+   seen.add(key);
+  }
+  canonical.push(e);
+ }
  const counts=new Map();
- for(const e of entries)if(e.id)counts.set(e.id,(counts.get(e.id)||0)+1);
- return entries.map(({root,...e})=>{
+ for(const e of canonical)if(e.id)counts.set(e.id,(counts.get(e.id)||0)+1);
+ return canonical.map(({root,...e})=>{
   if((!e.id||counts.get(e.id)>1)&&typeof identity==="function"){
    const local=identity(root);
    if(typeof local==="string"&&local)e.id="local-turn:"+local;
