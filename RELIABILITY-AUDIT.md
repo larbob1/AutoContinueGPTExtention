@@ -20,3 +20,6 @@ Status: source inspection and synthetic reproductions, not a live-site certifica
 | R-14 | High | First offline Firefox smoke passed (49045622139); live interface and endurance gates have not passed. | Successful offline smoke, expanded fault-injection suite, and measured long-run reliability. |
 
 Priorities: R-01 first, then offline integration evidence for R-04/R-05/R-08; address service-hold visibility, uncertain writes and watchdog reporting before release. No release until the browser smoke gate passes. Do not bypass service limits or discard active generation to satisfy a timer.
+
+### CI infrastructure incident
+Run 49051480813 contenteditable smoke failed before addon installation with a Marionette NEW_SESSION decode error. A bounded, startup-only retry and separate diagnostic logs are now implemented for this specific error in the smoke harness. This is not a production extension change, nor a fix for frozen Firefox sessions. Retest required.

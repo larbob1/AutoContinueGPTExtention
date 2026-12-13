@@ -16,7 +16,7 @@ from pathlib import Path
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.firefox.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
@@ -120,6 +120,28 @@ setInterval(async()=>{
     return archive
 
 
+def start_firefox(options, directory):
+    """Retry only a specific transient driver startup failure, before addon installation."""
+    for attempt in (1, 2):
+        log_path = directory / f"geckodriver-start-{attempt}.log"
+        service = Service(log_output=str(log_path))
+        try:
+            return webdriver.Firefox(options=options, service=service), log_path
+        except WebDriverException as error:
+            try:
+                service.stop()
+            except Exception as cleanup_error:
+                print("Startup cleanup failed:", type(cleanup_error).__name__, flush=True)
+                raise error
+            print(f"Firefox startup attempt {attempt}: {error.msg}", flush=True)
+            if log_path.exists():
+                print(log_path.read_text(errors="replace")[-12000:], flush=True)
+            if attempt == 2 or "failed to decode response from marionette" not in str(error).lower():
+                raise
+            time.sleep(2)
+    raise AssertionError("Unreachable Firefox startup state")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--editor", choices=("textarea", "contenteditable"), default="textarea")
@@ -136,9 +158,8 @@ def main():
             options.set_preference("devtools.console.stdout.content", True)
             options.set_preference("extensions.logging.enabled", True)
             options.set_preference("browser.dom.window.dump.enabled", True)
-            log_path = Path(tmp) / "geckodriver.log"
-            service = Service(log_output=str(log_path))
-            with webdriver.Firefox(options=options, service=service) as driver:
+            driver, log_path = start_firefox(options, Path(tmp))
+            with driver:
                 driver.install_addon(str(archive), temporary=True)
                 driver.get(f"http://127.0.0.1:{server.server_port}/?editor={args.editor}")
                 wait = WebDriverWait(driver, 60)
