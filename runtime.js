@@ -2,6 +2,10 @@
 function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),clock=Date.now,onStatus=()=>{}}){
  let running=null,stopped=false,stopPending=false,stopWrite=null,stopAt=0,generation=0,epoch=null,blockedEpoch=null,first=true,status="Initializing",unapplied=null,stage="idle";
  const report=s=>{status=s;try{onStatus(s)}catch{}};
+ // Only fixed stage names and known transport codes leave the runtime.
+ // Never copy arbitrary exception text into the panel or diagnostic log.
+ const safeCodes=new Set(["MESSAGE_TIMEOUT","MESSAGE_REJECTED","MESSAGE_NO_RESPONSE","INVALID_RECORD","INVALID_LIBRARY","STATE_COMMAND_FAILED","TAB_ID_READ","TAB_ID_WRITE","LIVE_LEASE_READ","LOCAL_STATE_READ","PRESET_READ","COMMAND_PENDING","COMMAND_EXPIRED","TAB_CLOSED","SENDER_FRAME","SENDER_ORIGIN"]);
+ const failureStatus=(error)=>"Runtime or storage error; retrying from durable state ["+stage+(safeCodes.has(error?.diagnosticCode)?": "+error.diagnosticCode:"")+"]";
  const current=g=>!stopped&&generation===g;
  const only=s=>Object.fromEntries(Object.entries(s).filter(([k])=>!["enabled","startingPrompt","repeatingPrompt","replaceDraft"].includes(k)));
  const canonical=s=>JSON.stringify(Object.keys(s||{}).sort().map(k=>[k,s[k]]));
@@ -45,8 +49,10 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   }
   const prior={...saved,...record.settings,enabled:true};
   if(first){prior.stableKey=null;prior.stableSince=null;prior.stableAt=null;first=false}
+  stage="observation";
   const before=observe(prior),at=clock();
   if(!before||typeof before.guardToken!=="string"||!before.guardToken){report("Waiting for browser evidence");return}
+  stage="decision";
   const d=decide(prior,before,at),next=only(d.state),lease=epoch;
   // Persist only already-observed starter acceptance, never a speculative redirect.
   if(next.phase!=="response"){delete next.acceptedStarterConversation;delete next.acceptedStarterUser}
@@ -55,33 +61,38 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
     next.acceptedStarterConversation=before.conversationKey;next.acceptedStarterUser=before.latestUserId;
    }
    if(prior.phase==="response"&&next.phase==="idle"&&before.responseComplete===true&&before.accepted===true&&typeof before.latestAssistantId==="string"&&before.latestAssistantId)next.completedAssistantId=before.latestAssistantId;
-   if(canonical(saved)!==canonical(next))await store.checkpoint(id,lease,record.revision,next);
+   if(canonical(saved)!==canonical(next)){stage="checkpoint";await store.checkpoint(id,lease,record.revision,next)}
    if(current(g))report(d.reason||"Waiting");return;
   }
   const label=actionLabel(d.action);
   // Request a short exclusive window before committing an action. A denied
   // window leaves the previous phase untouched; no send intent is fabricated.
+  stage="reservation";
   const grant=typeof store.acquireAction==="function"?await store.acquireAction(id,lease,record.revision):null;
   if(!current(g))return;
   if(typeof store.acquireAction==="function"&&(!grant||clock()>=grant.expiresAt)){
    report("Waiting for browser-wide action window ["+label+"]");return;
   }
+  stage="intent";
   Object.assign(next,prepareIntent(d.action,{prior,next,before,settings:record.settings,epoch:lease}));
   const rollbackState={...only(prior),stableKey:null,stableSince:null,stableAt:null};
   // Mark the intent before attempting the write. Until execute is reached
   // this instance can prove that it has not performed the DOM effect.
   unapplied={epoch:lease,revision:record.revision+1,expected:canonical(next),rollback:rollbackState};
+  stage="checkpoint";
   const committed=await store.checkpoint(id,lease,record.revision,next);
   if(!current(g))return;
   // A Stop, newer checkpoint or replacement lease must win over rollback.
   const rollback=async()=>{await store.checkpoint(id,lease,committed.revision,rollbackState);if(current(g))unapplied=null};
   const rollbackUnapplied=async()=>{if(current(g))try{await rollback()}catch{}};
   let authorized;
+  stage="authorization";
   try{authorized=await store.authorize(id,lease,committed.revision)}
   catch(error){await rollbackUnapplied();throw error}
   if(!current(g))return;
   if(!authorized){await rollbackUnapplied();if(current(g))report("Lease changed ["+label+"]");return}
   let latest,age;
+  stage="final observation";
   try{latest=observe(prior);age=clock()-at}
   catch(error){await rollbackUnapplied();throw error}
   if(!current(g))return;
@@ -99,6 +110,7 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
   // Never use the unapplied reconciliation path for such an outcome.
   const pending=unapplied;
   unapplied=null;
+  stage="effect";
   const applied=execute(d.action,{before:latest,prior,next,settings:record.settings,epoch:lease});
   if(applied===false){
    // The adapter explicitly confirmed that no effect occurred. Keep the
@@ -123,7 +135,7 @@ function createRuntime({id,store,decide,observe,execute,prepareIntent=()=>({}),c
  function tick(){
   if(running)return running;
   const g=generation;
-  const job=step().then(()=>generation===g).catch(()=>{if(current(g))report("Runtime or storage error; retrying from durable state");return false}).finally(()=>{
+  const job=step().then(()=>generation===g).catch(error=>{if(current(g))report(failureStatus(error));return false}).finally(()=>{
    if(running===job){running=null;stage="idle"}
   });
   running=job;return job;
