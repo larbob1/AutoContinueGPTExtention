@@ -67,3 +67,7 @@ Abrupt crash recovery passed independently in runs 49062239711 and 49062369469. 
 
 ### Confirmed alarm integrity
 Periodic activity-triggered revalidation now detects a subsequently missing or malformed alarm without replacing a valid one. 10 new assertions passed. No independent repair is possible if the alarm disappears and all browser activity ceases.
+
+
+### Closed-tab monitor cleanup
+The supervisor rejects stale discovery/health results for closed tabs and coalesces removal of their secondary monitor keys after pending writes settle. 11 integrated assertions passed; other tabs keep monitoring. A permanently pending write or lost background can still leave stale secondary metadata, but cannot authorize a run.

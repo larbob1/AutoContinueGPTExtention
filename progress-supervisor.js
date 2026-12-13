@@ -6,8 +6,8 @@ function withDeadline(task,ms=2500,timers={set:(fn,ms)=>setTimeout(fn,ms),clear:
 function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{},deadline=withDeadline}){
  const alarm="autocontinue-progress-v1",prefix="autocontinue:watch:v1:";
  let running=null;
- const pendingWrites=new Map();
- function monitorWrite(key,task){
+ const pendingWrites=new Map(),closedTabs=new Set(),cleanupNeeded=new Set(),pendingCleanup=new Map();
+ function beginMonitorWrite(key,task){
   // A timeout is not cancellation. Quarantine the key until the original
   // operation settles; never issue a competing write or removal.
   if(pendingWrites.has(key))throw Error("Monitor write still pending");
@@ -15,14 +15,39 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
   pendingWrites.set(key,pending);
   const release=()=>{if(pendingWrites.get(key)===pending)pendingWrites.delete(key)};
   pending.then(release,release);
-  return deadline(()=>pending);
+  return pending;
+ }
+ function monitorWrite(key,task){const pending=beginMonitorWrite(key,task);return deadline(()=>pending)}
+ function cleanupClosed(tabId){
+  if(pendingCleanup.has(tabId))return pendingCleanup.get(tabId);
+  if(!cleanupNeeded.has(tabId))return Promise.resolve(true);
+  const key=prefix+tabId;
+  const job=Promise.resolve().then(async()=>{
+   // A scan may have timed out while its write remains in flight. Wait
+   // for actual settlement, never race removal against that mutation.
+   const previous=pendingWrites.get(key);
+   if(previous)try{await previous}catch{}
+   await beginMonitorWrite(key,()=>api.storage.session.remove(key));
+   cleanupNeeded.delete(tabId);
+   return true;
+  }).catch(()=>{try{report("Closed-tab watchdog cleanup failed",tabId)}catch{}return false});
+  pendingCleanup.set(tabId,job);
+  const release=()=>{if(pendingCleanup.get(tabId)===job)pendingCleanup.delete(tabId)};
+  job.then(release,release);
+  return job;
+ }
+ function removed(tabId){
+  if(!Number.isInteger(tabId)||tabId<0)return Promise.resolve(false);
+  if(!closedTabs.has(tabId)){closedTabs.add(tabId);cleanupNeeded.add(tabId)}
+  return cleanupClosed(tabId);
  }
  async function inspect(tab){
-   if(!Number.isInteger(tab.id)||typeof tab.url!=="string")return;
+   if(!Number.isInteger(tab.id)||typeof tab.url!=="string"||closedTabs.has(tab.id))return;
    const key=prefix+tab.id;
    try{
     if(pendingWrites.has(key)){report("Watchdog monitor write still pending",tab.id);return}
     const record=await deadline(()=>bridge.handle({type:"read"},{tab,frameId:0,url:tab.url}));
+    if(closedTabs.has(tab.id))return;
     if(record?.enabled===false){await monitorWrite(key,()=>api.storage.session.remove(key));return}
     if(record?.enabled!==true||typeof record.epoch!=="string"||!record.epoch){report("Watchdog authoritative state unavailable",tab.id);return}
     const progress=record.progress,now=clock();
@@ -32,6 +57,7 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
       report("Watchdog durable progress invalid or clock reversed",tab.id);return;
     }
     const prior=(await deadline(()=>api.storage.session.get(key)))[key];
+    if(closedTabs.has(tab.id))return;
     const same=prior?.epoch===record.epoch;
     if(same&&Number.isFinite(prior.lastClock)&&now<prior.lastClock){
       report("Watchdog clock reversed; monitoring paused until consistent",tab.id);return;
@@ -52,6 +78,7 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
     // a fresh, restricted health observation only when it can respond.
     let health=null;
     try{health=await deadline(()=>api.tabs.sendMessage(tab.id,{channel:"autocontinue:watch:v1",type:"health",epoch:record.epoch},{frameId:0}))}catch{}
+    if(closedTabs.has(tab.id))return;
     const valid=health?.epoch===record.epoch;
     if(!valid)report("Controller health unavailable",tab.id);
     const obs={enabled:true,epoch:record.epoch,heartbeatAt:valid?health.heartbeatAt:null,
@@ -75,12 +102,13 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
     if(result.newIncident)report("Critical: 30 minutes without verified response",tab.id);
     await monitorWrite(key,()=>api.storage.session.set({[key]:result.state}));
     // Advisory wake only. Never navigate, send, or override a stop from here.
-    if(result.request&&valid){
+    if(result.request&&valid&&!closedTabs.has(tab.id)){
      try{const ack=await deadline(()=>api.tabs.sendMessage(tab.id,{channel:"autocontinue:watch:v1",type:"wake",epoch:record.epoch,request:result.request.kind},{frameId:0}));if(ack!==true)throw Error("Wake declined")}catch{report("Controller wake not confirmed",tab.id)}
     }
    }catch{report("Watchdog scan failed for tab",tab.id)}
  }
  async function scan(){
+  for(const tabId of cleanupNeeded)void cleanupClosed(tabId);
   const tabs=await deadline(()=>api.tabs.query({url:["https://chatgpt.com/*","https://chat.openai.com/*"]}));
   // Bounded batches keep a slow receiver from blocking all other tabs.
   for(let i=0;i<tabs.length;i+=8)await Promise.allSettled(tabs.slice(i,i+8).map(inspect));
@@ -88,6 +116,7 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
  function tick(){if(running)return running;running=scan().catch(()=>report("Watchdog scan unavailable")).finally(()=>{running=null});return running}
  function onAlarm(a){if(a.name===alarm)void tick()}
  api.alarms.onAlarm.addListener(onAlarm);
+ api.tabs.onRemoved?.addListener(tabId=>{void removed(tabId)});
  // Creating an alarm with an existing name replaces it and resets its
  // scheduled firing. A background restart must preserve a valid alarm.
  let alarmAttempt=null,alarmCreation=null,lastAlarmAttempt=null,alarmConfirmed=false;
@@ -125,6 +154,6 @@ function createProgressSupervisor({api,bridge,watch,clock=Date.now,report=()=>{}
   return attempt;
  }
  const alarmReady=retryAlarm();
- return {tick,alarmReady,retryAlarm};
+ return {tick,alarmReady,retryAlarm,removed};
 }
 if(typeof module!=="undefined")module.exports={createProgressSupervisor,withDeadline};
