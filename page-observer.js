@@ -38,11 +38,18 @@ function readPage(document,env){
  const composer=editable?.closest("form")||editable?.closest("[data-type='unified-composer']");
  const editorOk=!!editable&&!!composer&&(editable.isContentEditable||editable.tagName==="TEXTAREA");
  const local=s=>composer?Array.from(composer.querySelectorAll(s)).filter(visible):[];
- const send=local("button[data-testid='send-button']"),stop=local("button[data-testid='stop-button']");
- const turns=all("main [data-message-author-role]").map(e=>({role:e.getAttribute("data-message-author-role"),id:e.getAttribute("data-message-id"),text:text(e)}));
- const lastNode=all("main [data-message-author-role]").at(-1);
+ const send=local("button[data-testid='send-button']");
+ // A visible stop control anywhere on the page is positive evidence of
+ // generation. A composer replacement must not conceal that evidence.
+ const stop=all("button[data-testid='stop-button']");
+ const nodes=all("main [data-message-author-role]");
+ const turns=nodes.map(e=>({role:e.getAttribute("data-message-author-role"),id:e.getAttribute("data-message-id"),text:text(e)}));
+ const lastNode=nodes.at(-1);
  const turnContainer=lastNode?.closest("[data-testid^='conversation-turn-']");
- const completion=!!turnContainer&&Array.from(turnContainer.querySelectorAll("button[data-testid='copy-turn-action-button'],button[data-testid='good-response-turn-action-button']")).some(visible);
+ const knownTurns=turns.every(t=>["user","assistant"].includes(t.role)&&typeof t.id==="string"&&t.id.length>0)&&new Set(turns.map(t=>t.id)).size===turns.length;
+ // A user message can have a copy action too. Only an identified nonempty
+ // assistant turn with a prior user turn can supply completion evidence.
+ const completion=knownTurns&&lastNode?.getAttribute("data-message-author-role")==="assistant"&&!!text(lastNode).trim()&&turns.slice(0,-1).some(t=>t.role==="user")&&!!turnContainer&&Array.from(turnContainer.querySelectorAll("button[data-testid='copy-turn-action-button'],button[data-testid='good-response-turn-action-button']")).some(visible);
  const alerts=all("[role='alert'],[data-testid='error-message']").filter(e=>!e.closest("[data-message-author-role],#prompt-textarea")).map(e=>text(e).trim());
  const usage=alerts.some(t=>/^(?:you(?:'|’)ve (?:reached|hit) (?:your |the )?(?:usage|message|rate|(?:free|plus|pro|go) plan) limit|too many requests|usage limit (?:reached|exceeded)|rate limit (?:reached|exceeded))/i.test(t));
  const full=alerts.some(t=>/^(?:this conversation (?:has reached|is at) (?:its |the )?(?:maximum|limit)|you(?:'|’)ve reached the maximum length for this conversation)/i.test(t));
@@ -51,7 +58,7 @@ function readPage(document,env){
  const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress']").length>0;
  return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:/^\/c\/[^/]+\/?$/.test(route)?route.replace(/\/$/,""):null,composerKey:editorOk?env.identity(editable):null,
   composerKnown:editorOk,pageLoaded:document.readyState==="complete"&&!!document.querySelector("main"),
-  turnsKnown:!!document.querySelector("main")&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
+  turnsKnown:!!document.querySelector("main")&&knownTurns&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
   generating:stop.length>0?true:editorOk&&stop.length===0&&completion?false:editorOk&&route==="/"&&turns.length===0?false:undefined,
   completionMarker:completion,draftText:editorOk?(editable.tagName==="TEXTAREA"?editable.value:text(editable)):null,
   sendEnabled:send.length===1&&!send[0].disabled&&send[0].getAttribute("aria-disabled")!=="true",
