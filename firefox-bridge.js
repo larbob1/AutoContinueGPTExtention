@@ -1,7 +1,7 @@
 "use strict";
-function createFirefoxBridge({api,store,makeId,scheduler=null}){
+function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,maxQueueAgeMs=6000}){
  const key="autocontinue-tab-identity-v1",prefix="autocontinue-live-lease-v1:";
- const claims=new Map(),blocked=new Set(),stopVersions=new Map(),pendingStops=new Map();
+ const claims=new Map(),blocked=new Set(),stopVersions=new Map(),pendingStops=new Map(),pendingCommands=new Map();
  let queue=Promise.resolve();
  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
  const allowed=url=>typeof url==="string"&&/^https:\/\/(?:chatgpt\.com|chat\.openai\.com)(?:\/|$)/.test(url);
@@ -29,7 +29,9 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
  async function safeRead(id,tabId){
   const record=await checked("LOCAL_STATE_READ",()=>store.read(id));
   if(!record.enabled)return record;
+  if(pendingStops.has(tabId))fail("COMMAND_PENDING");
   const token=await live(id);
+  if(pendingStops.has(tabId))fail("COMMAND_PENDING");
   if(blocked.has(id)||token?.epoch!==record.epoch||token?.tabId!==tabId){
    blocked.add(id);
    await putLive(id,null);return store.stop(id);
@@ -41,6 +43,16 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
   if(!types.has(message?.type))return undefined;
   let tab;
   try{tab=senderTab(sender)}catch(error){return Promise.reject(error)}
+  const commandKey=tab+":"+message.type,existing=pendingCommands.get(commandKey);
+  if(existing){
+   if(message.type==="stop")return existing;
+   return Promise.reject(Object.assign(Error("State command pending"),{diagnosticCode:"COMMAND_PENDING"}));
+  }
+  const admittedAt=clock();
+  function fresh(){
+   const age=clock()-admittedAt;
+   if(message.type!=="stop"&&(!Number.isFinite(age)||age<0||age>=maxQueueAgeMs))fail("COMMAND_EXPIRED");
+  }
   const version=()=>stopVersions.get(tab)||0;
   let ticket=version();
   const guarded=["arm","checkpoint","authorize","acquireAction"].includes(message.type);
@@ -50,9 +62,11 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
    // Local admission gate is immediate, even when the durable queue is stalled.
    for(const [id,owner] of claims)if(owner===tab)blocked.add(id);
   }else if(guarded&&!current())return Promise.reject(Error("Stop pending"));
-  return serial(async()=>{
+  const job=serial(async()=>{
+   fresh();
    if(guarded&&!current())throw Error("Stop superseded action");
    const {id,tabId}=await identity(sender);
+   fresh();
    if(guarded&&!current())throw Error("Stop superseded action");
    if(message.type==="stop"){
     blocked.add(id);
@@ -68,6 +82,7 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
    if(message.type==="savePreset")return store.savePreset(message.revision,message.value);
    if(message.type==="deletePreset")return store.deletePreset(message.revision,message.id);
    const record=await safeRead(id,tabId);
+   fresh();
    if(guarded&&!current())throw Error("Stop superseded action");
    switch(message.type){
     case "read":return record;
@@ -87,11 +102,16 @@ function createFirefoxBridge({api,store,makeId,scheduler=null}){
      if(!scheduler||blocked.has(id)||!record.enabled||!await store.authorize(id,message.epoch,message.revision))return null;
      if(record.checkpoint?.state?.serviceHold===true)return null;
      if(!current())return null;
-     {const grant=await scheduler.acquire(id);return current()?grant:null}
+     fresh();
+     {const grant=await scheduler.acquire(id);fresh();return current()?grant:null}
     case "authorize":
-     {const allowed=!blocked.has(id)&&record.enabled&&await store.authorize(id,message.epoch,message.revision);return allowed&&current()}
+     {const allowed=!blocked.has(id)&&record.enabled&&await store.authorize(id,message.epoch,message.revision);fresh();return allowed&&current()}
    }
   });
+  pendingCommands.set(commandKey,job);
+  const release=()=>{if(pendingCommands.get(commandKey)===job)pendingCommands.delete(commandKey)};
+  job.then(release,release);
+  return job;
  }
  function removed(tabId){
   return serial(async()=>{

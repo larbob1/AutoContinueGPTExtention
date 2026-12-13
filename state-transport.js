@@ -1,5 +1,5 @@
 "use strict";
-const SAFE_STATE_CODES=new Set(["SENDER_FRAME","SENDER_ORIGIN","TAB_ID_READ","TAB_ID_WRITE","LIVE_LEASE_READ","LOCAL_STATE_READ","PRESET_READ"]);
+const SAFE_STATE_CODES=new Set(["SENDER_FRAME","SENDER_ORIGIN","TAB_ID_READ","TAB_ID_WRITE","LIVE_LEASE_READ","LOCAL_STATE_READ","PRESET_READ","COMMAND_PENDING","COMMAND_EXPIRED"]);
 function installBackgroundTransport({api,bridge,report=()=>{}}){
  const channel="autocontinue:state:v1";
  const commands=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
