@@ -23,6 +23,8 @@ async function tests(createPageActions,classifyPage,createStore){
  check("intent survives storage restart",restored.intentUser==="u0");
  let rejected=false;try{await s.checkpoint("tab",rec.epoch,rec.revision,{...verify,intentConversation:"/c/one"})}catch{rejected=true}
  check("incomplete intent rejected",rejected);
+ rejected=false;try{await s.checkpoint("tab",rec.epoch,rec.revision,{...verify,...intent,intentUser:"local-turn:old-document:1"})}catch{rejected=true}
+ check("local DOM identity cannot be persisted as durable submission evidence",rejected);
  check("send attempt occurs",adapter.execute("send-repeat",{prior:prep,next:restored,settings,before:adapter.observe(prep)})&&sends===1);
  raw={...raw,documentId:"new-doc",pageId:"p-reload",composerKey:"new-e",draftText:"",turns:[u,a,n],generating:true,completionMarker:false};
  adapter=make();

@@ -87,7 +87,9 @@ function decide(state, obs, now) {
     if(now>=state.deadline&&obs.busy===false)return recover("composer preparation timed out");
     if(obs.busy!==false||obs.ready!==true||!obs.composerKey)return reset("waiting for composer");
     if(obs.draft&&!obs.ownedDraft&&!state.replaceDraft)return reset("unexpected draft");
-    if(obs.exactPrompt!==true&&now>=(state.retryAt||0))
+    // An identical draft is not necessarily an owned draft. When explicit
+    // replacement is enabled, reacquire ownership instead of timing out.
+    if((obs.exactPrompt!==true||obs.ownedDraft!==true&&state.replaceDraft===true)&&now>=(state.retryAt||0))
       return act("insert-"+state.expectedKind,"retry prompt insertion",{retryAt:now+t.insertRetryMs});
     return reset("waiting for insertion or send button");
   }

@@ -34,6 +34,10 @@ function runTests(decide,TIMING){
  check("changed composer resets send readiness",d(prep.state,{...inserted,composerKey:"editor-b"},3100).action==="wait");
  check("draft mismatch prevents sending",d(prep.state,{...inserted,exactPrompt:false},3100).action==="wait");
  check("preparation retries at five seconds",d(at2.state,{},7000).action==="insert-start");
+ const lost={draft:true,ownedDraft:false,exactPrompt:true,sendReady:true};
+ check("matching draft with lost ownership is reinserted only with explicit replacement",d({...at2.state,replaceDraft:true},lost,7000).action==="insert-start");
+ check("matching unowned draft remains protected by default",d(at2.state,lost,7000).action==="wait");
+ check("attachment blocks ownership reacquisition",d({...at2.state,replaceDraft:true},{...lost,attachment:true},7000).action==="wait");
  check("preparation timeout recovers",d(at2.state,{},62000).action==="new-chat");
  check("navigation invalidates pending insertion",d(at2.state,{pageId:"b"},2200).state.phase==="idle");
  check("verification never repeats ambiguous sends",d(sent.state,{},3200).action==="wait");

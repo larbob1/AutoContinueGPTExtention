@@ -7,6 +7,8 @@ async function tests(createStore){
  let r=await s.saveSettings("tab",0,cfg);r=await s.arm("tab",r.revision);
  r=await s.checkpoint("tab",r.epoch,r.revision,{phase:"verify",expectedKind:"start",operationPage:"home",deadline:100000});
  const pin={phase:"response",expectedKind:"start",deadline:100000,acceptedStarterConversation:"/c/one",acceptedStarterUser:"u1"};
+ let localRejected=false;try{await s.checkpoint("tab",r.epoch,r.revision,{...pin,acceptedStarterUser:"local-turn:doc:1"})}catch{localRejected=true}
+ check("document-local starter cannot be pinned across reload",localRejected);
  r=await s.checkpoint("tab",r.epoch,r.revision,pin);
  const baseline=writes,rev=r.revision;
  async function reject(name,v){let denied=false;try{await s.checkpoint("tab",r.epoch,rev,v)}catch{denied=true}check(name,denied&&writes===baseline)}

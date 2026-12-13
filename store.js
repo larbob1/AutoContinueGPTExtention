@@ -53,6 +53,8 @@ function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
     }
     const ids=["intentConversation","intentUser","intentAssistant"];
     if(ids.some(k=>clean[k]!=null)&&(!ids.every(k=>typeof clean[k]==="string"&&clean[k].length>0)||!/^\/(?:c\/[^/]+|g\/g-[A-Za-z0-9_-]+\/c\/[A-Za-z0-9_-]+)$/.test(clean.intentConversation)))throw Error("Invalid submission evidence");
+    // Document-local fallback identities cannot establish durable cross-document acceptance.
+    for(const k of ["intentUser","intentAssistant","acceptedStarterUser"])if(typeof clean[k]==="string"&&clean[k].startsWith("local-turn:"))throw Error("Document-local identity is not durable submission evidence");
     const accepted=["acceptedStarterConversation","acceptedStarterUser"];
     if(accepted.some(k=>clean[k]!=null)&&(!accepted.every(k=>typeof clean[k]==="string"&&clean[k].length>0)||!clean.acceptedStarterConversation.startsWith("/c/")||clean.acceptedStarterConversation.length<=3||clean.acceptedStarterConversation.slice(3).includes("/")||clean.phase!=="response"||clean.expectedKind!=="start"))throw Error("Invalid accepted starter evidence");
     if(Object.hasOwn(raw,"serviceHold")){if(typeof raw.serviceHold!=="boolean")throw Error("Invalid service hold");clean.serviceHold=raw.serviceHold}
