@@ -39,3 +39,7 @@ Per-browser-tab command and close-cleanup lanes now complement per-record store 
 
 ### Stop versus optional scheduler cleanup
 Confirmed durable revocation is no longer delayed by optional scheduler cancellation. Pending cancellations are coalesced per identity and the existing scheduler serialization remains authoritative. 10 integrated checks passed. A stalled in-flight acquisition and globally stalled scheduler remain unresolved.
+
+
+### Pending scheduler acquisition isolation
+The per-tab command lane is released while the shared scheduler owns a pending reservation mutation. Same-tab durable Stop and close can proceed; late reservation results are revalidated against current authority before being returned. 12 integrated checks passed. The shared scheduler is not force-unlocked and global scheduler mutation failure remains a blocker to further submissions.

@@ -132,7 +132,9 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
      if(record.checkpoint?.state?.serviceHold===true)return null;
      if(!current())return null;
      fresh();
-     {const grant=await scheduler.acquire(id);fresh();return current()?grant:null}
+     // The shared scheduler owns its mutation until settlement. Do not
+     // hold this tab lane while waiting for that independent reservation.
+     return {id,pending:Promise.resolve(scheduler.acquire(id))};
     case "authorize":
      {const allowed=!blocked.has(id)&&record.enabled&&await store.authorize(id,message.epoch,message.revision);fresh();return allowed&&current()}
    }
@@ -143,7 +145,24 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
    if(message.type==="listPresets")return checked("PRESET_READ",()=>store.listPresets());
    if(message.type==="savePreset")return store.savePreset(message.revision,message.value);
    return store.deletePreset(message.revision,message.id);
-  })):admitted;
+  })):message.type==="acquireAction"?admitted.then(async request=>{
+   if(!request)return null;
+   const grant=await request.pending;
+   if(!current())return null;
+   fresh();
+   if(!grant)return null;
+   // Re-enter the authoritative lane only for validation, never to wait
+   // on the scheduler. Stop, closure or another checkpoint may have won.
+   return serial(tab,async()=>{
+    if(!current()||blocked.has(request.id)||claims.get(request.id)!==tab)return null;
+    fresh();
+    const record=await safeRead(request.id,tab);
+    if(!current()||!record.enabled||record.epoch!==message.epoch||record.revision!==message.revision||record.checkpoint?.state?.serviceHold===true)return null;
+    fresh();
+    const now=clock();
+    return Number.isFinite(now)&&now>=grant.issuedAt&&now<grant.expiresAt?grant:null;
+   });
+  }):admitted;
   pendingCommands.set(commandKey,job);
   const release=()=>{if(pendingCommands.get(commandKey)===job)pendingCommands.delete(commandKey)};
   job.then(release,release);
