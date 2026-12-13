@@ -2,7 +2,7 @@
 const SAFE_STATE_CODES=new Set(["SENDER_FRAME","SENDER_ORIGIN","TAB_ID_READ","TAB_ID_WRITE","LIVE_LEASE_READ","LOCAL_STATE_READ","PRESET_READ","COMMAND_PENDING","COMMAND_EXPIRED","TAB_CLOSED"]);
 function installBackgroundTransport({api,bridge,report=()=>{},onActivity=()=>{}}){
  const channel="autocontinue:state:v1";
- const commands=new Set(["read","saveSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
+ const commands=new Set(["read","saveSettings","clearSettings","arm","stop","checkpoint","authorize","acquireAction","listPresets","savePreset","deletePreset"]);
  function listener(message,sender){
   if(message?.channel!==channel)return undefined;
   if(!commands.has(message.type))return Promise.resolve({ok:false,error:"Unsupported state command"});
@@ -63,6 +63,11 @@ function createStateTransport({send,timeoutMs=8000,timers={set:(fn,ms)=>setTimeo
   // the browser's sender metadata. The runtime's id argument is not sent.
   async read(_id){return record(await request("read"))},
   async saveSettings(_id,revision,value){return record(await request("saveSettings",{revision,value}))},
+  async clearSettings(_id,revision){
+   const v=record(await request("clearSettings",{revision}));
+   if(v.enabled||v.revision!==revision+1||v.settings.startingPrompt!==""||v.checkpoint!==null)throw Error("Settings clear not confirmed");
+   return v;
+  },
   async arm(_id,revision){const v=record(await request("arm",{revision}));if(!v.enabled)throw Error("Enable not confirmed");return v},
   async stop(_id){const v=record(await request("stop"));if(v.enabled)throw Error("Stop not confirmed");return v},
   async checkpoint(_id,epoch,revision,value){
