@@ -30,7 +30,7 @@ function mountPanel({onAction,initial={}}) {
   const root=host.attachShadow({mode:"open"});root.innerHTML=MARKUP;
   const $=id=>root.getElementById(id);
   let data={ready:false,enabled:false,presets:[],settings:{startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false},...initial};
-  let pending=false, selected="", disposed=false;
+  let pending=false, selected="", disposed=false, actionGeneration=0;
   const editor=$("starter"), editorDialog=$("starter-dialog");
   function returnEditor(){
     if(editor.parentNode!==$("starter-slot")) $("starter-slot").append(editor);
@@ -51,9 +51,12 @@ function mountPanel({onAction,initial={}}) {
       returnEditor();$("feedback").textContent="Could not expand editor: "+String(error.message||error);
     }
   }
-  $("expand-starter").addEventListener("click",expandEditor);
-  $("close-editor").addEventListener("click",closeEditor);
-  $("done-editor").addEventListener("click",closeEditor);
+  // The host page shares the DOM. Programmatic page-generated clicks
+  // must not authorize extension settings, enabling, or other actions.
+  const userEvent=handler=>event=>{if(event.isTrusted===true&&!disposed)handler(event)};
+  $("expand-starter").addEventListener("click",userEvent(expandEditor));
+  $("close-editor").addEventListener("click",userEvent(closeEditor));
+  $("done-editor").addEventListener("click",userEvent(closeEditor));
   editorDialog.addEventListener("cancel",event=>{event.preventDefault();closeEditor()});
   editorDialog.addEventListener("close",()=>{if(!editorDialog.open)returnEditor()});
   const value=()=>({startingPrompt:$("starter").value,repeatingPrompt:$("repeat").value,replaceDraft:$("replace").checked});
@@ -96,26 +99,27 @@ function mountPanel({onAction,initial={}}) {
   }
   async function action(type,payload,apply){
     if(disposed || (pending&&type!=="stop"))return;
+    const generation=++actionGeneration;
     pending=true;sync();
     try{
       const result=await onAction(type,payload);
       if(!result||result.ok!==true)throw Error(result?.error||"Action was not confirmed.");
-      if(disposed)return;
+      if(disposed||generation!==actionGeneration)return;
       if(apply)apply(result);
       if(result.state)setState(result.state);
       $("feedback").textContent=result.message||"Saved.";
-    }catch(error){if(!disposed)$("feedback").textContent=String(error.message||error)}
-    finally{pending=false;if(!disposed)sync()}
+    }catch(error){if(!disposed&&generation===actionGeneration)$("feedback").textContent=String(error.message||error)}
+    finally{if(generation===actionGeneration){pending=false;if(!disposed)sync()}}
   }
   $("presets").addEventListener("change",()=>{selected=$("presets").value;const p=data.presets.find(x=>x.id===selected);if(p){$("name").value=p.name;$("starter").value=p.prompt}else{$("name").value=""}sync()});
   for(const id of ["name","starter","repeat","replace"]) $(id).addEventListener("input",sync);
-  $("save-preset").addEventListener("click",()=>{if($("save-preset").disabled)return;const p=validatePreset(preset());void action("save-preset",p,result=>{if(result.preset?.id){selected=result.preset.id; if(result.state?.presets){data.presets=result.state.presets;showPresets()}}})});
-  $("delete-preset").addEventListener("click",()=>{if(!$("delete-preset").disabled&&window.confirm("Delete this saved prompt?"))void action("delete-preset",{id:selected},()=>{selected="";$("name").value=""})});
-  $("save-settings").addEventListener("click",()=>{if($("save-settings").disabled)return;const s=validateSettings(value());void action("save-settings",s,result=>{if(result.state?.settings)data.settings=result.state.settings;else data.settings=s;loadSettings()})});
-  $("enable").addEventListener("click",()=>{if(!$("enable").disabled)void action("enable",{})});
-  $("stop").addEventListener("click",()=>{if(!$("stop").disabled)void action("stop",{})});
-  $("copy-log").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("log").value);$("feedback").textContent="Log copied."}catch{$("log").focus();$("log").select()}});
-  $("collapse").addEventListener("click",()=>{const collapsed=!$("body").hidden;$("body").hidden=collapsed;$("collapse").textContent=collapsed?"+":"−";$("collapse").setAttribute("aria-expanded",String(!collapsed));$("collapse").setAttribute("aria-label",collapsed?"Expand settings":"Collapse settings")});
+  $("save-preset").addEventListener("click",userEvent(()=>{if($("save-preset").disabled)return;const p=validatePreset(preset());void action("save-preset",p,result=>{if(result.preset?.id){selected=result.preset.id; if(result.state?.presets){data.presets=result.state.presets;showPresets()}}})}));
+  $("delete-preset").addEventListener("click",userEvent(()=>{if(!$("delete-preset").disabled&&window.confirm("Delete this saved prompt?"))void action("delete-preset",{id:selected},()=>{selected="";$("name").value=""})}));
+  $("save-settings").addEventListener("click",userEvent(()=>{if($("save-settings").disabled)return;const s=validateSettings(value());void action("save-settings",s,result=>{if(result.state?.settings)data.settings=result.state.settings;else data.settings=s;loadSettings()})}));
+  $("enable").addEventListener("click",userEvent(()=>{if(!$("enable").disabled)void action("enable",{})}));
+  $("stop").addEventListener("click",userEvent(()=>{if(!$("stop").disabled)void action("stop",{})}));
+  $("copy-log").addEventListener("click",userEvent(async()=>{try{await navigator.clipboard.writeText($("log").value);$("feedback").textContent="Log copied."}catch{$("log").focus();$("log").select()}}));
+  $("collapse").addEventListener("click",userEvent(()=>{const collapsed=!$("body").hidden;$("body").hidden=collapsed;$("collapse").textContent=collapsed?"+":"−";$("collapse").setAttribute("aria-expanded",String(!collapsed));$("collapse").setAttribute("aria-label",collapsed?"Expand settings":"Collapse settings")}));
   loadSettings();showPresets();sync();
   return {host,setState,destroy(){disposed=true;closeEditor();host.remove()}};
 }
