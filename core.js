@@ -18,8 +18,10 @@ function decide(state, obs, now) {
     if(!configured||!obs.pageId)return reset("configure prompts and confirm page before recovery");
     if(obs.navigationAllowed===false)return reset("Automatic new chat unavailable in this conversation mode; review manually");
     const previous=Number.isSafeInteger(state.recoveryAttempts)&&state.recoveryAttempts>=0?state.recoveryAttempts:0;
-    const attempts=Math.min(previous+1,t.recoveryBackoffMs.length);
-    const delay=t.recoveryBackoffMs[attempts-1];
+    // Initial attempt plus four confirmed retries; never retry indefinitely.
+    if(previous>=t.recoveryBackoffMs.length+1)return reset("Navigation retry budget exhausted; review manually");
+    const attempts=previous+1;
+    const delay=t.recoveryBackoffMs[Math.min(attempts-1,t.recoveryBackoffMs.length-1)];
     return act("new-chat",reason,{phase:"recover",recoveryPage:obs.pageId,recoveryAttempts:attempts,retryAt:now+delay,deadline:now+t.recoveryRetryMs,expectedKind:null});
   }
   if(!state.enabled)return reset("disabled");
