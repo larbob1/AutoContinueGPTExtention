@@ -71,7 +71,16 @@ def build_fixture_extension(directory, navigation_origin=None, watchdog_origin=N
         original = '["https://chatgpt.com/*","https://chat.openai.com/*"]'
         if source.count(original) != 1:
             raise AssertionError("Watchdog origin filter changed")
-        supervisor.write_text(source.replace(original, json.dumps([watchdog_origin + "/*"])))
+        # Firefox WebExtension match patterns cannot contain ports. Query
+        # the loopback host, then restrict the returned tabs to this fixture.
+        # https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Match_patterns
+        query = 'const tabs=await deadline(()=>api.tabs.query({url:' + original + '}));'
+        if source.count(query) != 1:
+            raise AssertionError("Watchdog tab query changed")
+        replacement = ('const tabs=(await deadline(()=>api.tabs.query({url:["http://127.0.0.1/*"]})))'
+                       '.filter(tab=>typeof tab.url==="string"&&tab.url.startsWith('
+                       + json.dumps(watchdog_origin + "/") + '));')
+        supervisor.write_text(source.replace(query, replacement))
         # Fixture-only read-only probe. It reports monitor metadata, never
         # settings, prompt text, or authority to act on a conversation.
         probe = """
@@ -79,9 +88,16 @@ browser.runtime.onMessage.addListener((message,sender)=>{
  if(message?.channel!=="offline-watchdog-probe")return undefined;
  if(sender.frameId!==0||!sender.tab?.url?.startsWith(ORIGIN+"/")||!sender.url?.startsWith(ORIGIN+"/"))return undefined;
  const key="autocontinue:watch:v1:"+sender.tab.id;
- return browser.storage.session.get(key).then(values=>{
-  const state=values[key];
-  return state?{sequence:state.lastSequence,lastClock:state.lastClock,critical:state.criticalRecorded}:null;
+ return Promise.allSettled([
+  browser.storage.session.get(key),
+  browser.alarms.get("autocontinue-progress-v1"),
+  browser.tabs.query({url:["http://127.0.0.1/*"]})
+ ]).then(([stored,alarm,tabs])=>{
+  const state=stored.status==="fulfilled"?stored.value[key]:null;
+  return {monitor:state?{sequence:state.lastSequence,lastClock:state.lastClock,critical:state.criticalRecorded}:null,
+   storageReadable:stored.status==="fulfilled",
+   alarmScheduled:alarm.status==="fulfilled"&&!!alarm.value,
+   tabDiscovered:tabs.status==="fulfilled"&&tabs.value.some(t=>t.id===sender.tab.id)};
  });
 });
 """
@@ -91,7 +107,7 @@ setInterval(async()=>{
  try{
   const state=await browser.runtime.sendMessage({channel:"offline-watchdog-probe"});
   document.documentElement.setAttribute("data-offline-watchdog",JSON.stringify(state));
- }catch{}
+ }catch{document.documentElement.setAttribute("data-offline-watchdog",JSON.stringify({probeFailed:true}))}
 },1000);
 """)
         manifest["background"]["scripts"].append("fixture-watchdog-background.js")

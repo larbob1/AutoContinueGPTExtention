@@ -40,9 +40,12 @@ def main():
                         return element if element.is_enabled() else False
                     return wait.until(locate)
 
-                def monitor():
+                def probe():
                     raw = driver.execute_script("return document.documentElement.getAttribute('data-offline-watchdog')")
                     return json.loads(raw) if raw is not None else None
+
+                def monitor():
+                    return (probe() or {}).get("monitor")
 
                 try:
                     for name, value in (("starter", "Offline watchdog starter"), ("repeat", "Offline watchdog repeat")):
@@ -51,6 +54,10 @@ def main():
                         field.send_keys(value)
                     enabled("save-settings").click()
                     enabled("enable").click()
+                    wait.until(lambda _: (probe() or {}).get("alarmScheduled") is True
+                               and (probe() or {}).get("tabDiscovered") is True
+                               and (probe() or {}).get("storageReadable") is True)
+                    print("Watchdog alarm registered and loopback tab discovered.", flush=True)
                     # Wait for the real one-minute browser alarm to record
                     # durable progress. Do not invoke a synthetic tick.
                     wait.until(lambda _: (monitor() or {}).get("sequence", 0) >= 1)
@@ -63,11 +70,13 @@ def main():
                     assert second["sequence"] <= driver.execute_script("return window.sent.length")
                     enabled("stop").click()
                     wait.until(lambda _: not control("stop").is_enabled())
-                    wait.until(lambda _: monitor() is None)
+                    wait.until(lambda _: (probe() or {}).get("storageReadable") is True
+                               and (probe() or {}).get("alarmScheduled") is True
+                               and monitor() is None)
                     print("Firefox watchdog passed: independent alarms, durable progress advancement, cleanup after Stop.", flush=True)
                 except Exception:
                     print("Watchdog diagnostic:", json.dumps({
-                        "monitor": monitor(), "status": control("status").text,
+                        "probe": probe(), "status": control("status").text,
                         "count": control("count").text, "log": control("log").get_attribute("value")
                     }), flush=True)
                     raise
