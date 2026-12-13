@@ -66,7 +66,13 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
   }catch{report("Action not confirmed; rechecking state");return {ok:false,error:"Action not confirmed. Check state before retrying."}}
   finally{uiBusy=false}
  }
- function invalidate(){adapter=makeAdapter()}
+ function invalidate(){
+  if(adapter?.invalidate){
+   const prior=record?{...(record.checkpoint?.state||{phase:"idle"}),...record.settings,enabled:record.enabled}:null;
+   try{adapter.invalidate(prior);return}catch{}
+  }
+  adapter=makeAdapter();
+ }
  function health(requestEpoch){
   if(disposed||localStop||stopPending||!record?.enabled||epoch!==requestEpoch||!adapter)return null;
   const prior={...(record.checkpoint?.state||{phase:"idle"}),...record.settings,enabled:true};

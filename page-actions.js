@@ -6,7 +6,7 @@ function createInputScope(){
   owns(event){return !!editor&&event?.type==="beforeinput"&&event?.isTrusted===true&&typeof event.composedPath==="function"&&event.composedPath().includes(editor)}};
 }
 function createPageActions({read,classify,effects}){
- let op={},lastSignature=null,revision=0;
+ let op={},lastSignature=null,revision=0,manualInvalidated=false;
  const identity=++adapterSequence;
  function snapshot(prior){
   const raw=read();
@@ -15,7 +15,7 @@ function createPageActions({read,classify,effects}){
   if(signature!==lastSignature){lastSignature=signature;revision++}
   let evidence=op;
   // Never restore draft ownership from a previous document.
-  if(!op.submitted&&["verify","response"].includes(prior.phase)&&
+  if(!manualInvalidated&&!op.submitted&&["verify","response"].includes(prior.phase)&&
      typeof prior.intentConversation==="string"&&prior.intentConversation===raw.conversationKey&&
      typeof prior.intentUser==="string"&&prior.intentUser&&raw.turnsKnown===true){
    const turns=raw.turns||[],i=turns.findIndex(t=>t.role==="user"&&t.id===prior.intentUser);
@@ -36,10 +36,27 @@ function createPageActions({read,classify,effects}){
    evidence={...op,pageId:raw.pageId,composerKey:raw.composerKey};
   }
   const observed=classify({...raw,guardToken:identity+":"+revision},prior,evidence);
+  // Once user activity has interrupted an operation, only previously verified
+  // acceptance may survive, and only for the same user turn and document.
+  if(evidence.confirmedUserId&&(observed.latestUserId!==evidence.confirmedUserId||raw.documentId!==evidence.documentId)){
+   observed.accepted=false;
+  }
   if(prior.phase==="response"&&(!observed.accepted||observed.latestAssistantId===evidence.baselineAssistantId))observed.responseComplete=false;
-  return {raw,observed};
+  return {raw,observed,evidence};
  }
  function observe(prior){return snapshot(prior).observed}
+ function invalidate(prior){
+  // Never transfer draft ownership or an unverified click across user activity.
+  // Preserve only acceptance that is already visible before the intervention.
+  let preserved={};
+  if(prior&&["verify","response"].includes(prior.phase)){
+   const {raw,observed:o,evidence}=snapshot(prior);
+   if(o.accepted&&o.latestUserId&&raw.documentId){
+    preserved={...evidence,documentId:raw.documentId,pageId:raw.pageId,composerKey:raw.composerKey,confirmedUserId:o.latestUserId,owned:false};
+   }
+  }
+  op=preserved;manualInvalidated=true;revision++;lastSignature=null;
+ }
  function prepareIntent(action,ctx){
   const clear={intentConversation:null,intentUser:null,intentAssistant:null};
   if(!["send-start","send-repeat","retry-send"].includes(action))return clear;
@@ -69,11 +86,12 @@ function createPageActions({read,classify,effects}){
    if(o.draft&&!o.ownedDraft&&!settings.replaceDraft)return false;
    if(next.operationPage!==o.pageId||next.expectedKind!==kind)return false;
    if(prior.phase==="idle"&&!(kind==="start"?o.blank:o.responseComplete))return false;
-   const previous=op;
+   const previous=op,previousInvalidation=manualInvalidated;
+   manualInvalidated=false;
    op={pageId:o.pageId,composerKey:o.composerKey,documentId:raw.documentId,startedBlank:o.blank,
     baselineKnown:raw.turnsKnown===true,baselineUserId:o.latestUserId,baselineAssistantId:o.latestAssistantId,owned:false,submitted:false};
    const applied=effects.insert(prompt,raw,!!settings.replaceDraft||o.ownedDraft);
-   if(applied===false){op=previous;return false}
+   if(applied===false){op=previous;manualInvalidated=previousInvalidation;return false}
    if(applied!==true)throw Error("Insertion outcome uncertain");
    const after=read();
    op.owned=after.pageId===op.pageId&&after.composerKey===op.composerKey&&after.draftText===prompt;
@@ -92,7 +110,7 @@ function createPageActions({read,classify,effects}){
   }
   return false;
  }
- return {observe,execute,prepareIntent};
+ return {observe,execute,prepareIntent,invalidate};
 }
 function createDomEffects({document,window,read,inputScope=createInputScope()}){
  const visible=e=>!!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']");
