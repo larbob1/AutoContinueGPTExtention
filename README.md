@@ -90,3 +90,6 @@ Recovery navigation now requires confirmed idle generation both in the action ad
 
 ## Firefox transport diagnostic refinement
 Real Firefox confirmed the panel mounts with a shadow root, but initial state retrieval fails without a classified background response. Content transport now distinguishes rejected messages, absent replies, timeouts, invalid record and invalid library shapes without exposing exception details. The loopback-only browser test captures relevant Firefox console lines on initialization failure. These diagnostics do not fix or establish the cause of the startup failure. Six synthetic checks passed.
+
+## Reliability audit
+See [RELIABILITY-AUDIT.md](RELIABILITY-AUDIT.md) for source-identified risks, evidence, and release verification gates. Both default timer adapters now wrap native timer calls to avoid incompatible receivers in Firefox; browser CI confirmation is pending.

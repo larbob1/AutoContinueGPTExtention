@@ -23,7 +23,7 @@ function installBackgroundTransport({api,bridge,report=()=>{}}){
  api.tabs.onRemoved.addListener(removed);
  return ()=>{api.runtime.onMessage.removeListener(listener);api.tabs.onRemoved.removeListener(removed)};
 }
-function createStateTransport({send,timeoutMs=8000,timers={set:setTimeout,clear:clearTimeout}}){
+function createStateTransport({send,timeoutMs=8000,timers={set:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id)}}){
  if(typeof send!=="function")throw Error("Missing state transport");
  const channel="autocontinue:state:v1";
  async function request(type,fields={}){

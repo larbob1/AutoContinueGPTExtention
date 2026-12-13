@@ -1,5 +1,5 @@
 "use strict";
-function withDeadline(task,ms=2500,timers={set:setTimeout,clear:clearTimeout}){
+function withDeadline(task,ms=2500,timers={set:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id)}){
  let timer;
  return Promise.race([Promise.resolve().then(task),new Promise((_,reject)=>{timer=timers.set(()=>reject(Error("Watchdog request timed out")),ms)})]).finally(()=>timers.clear(timer));
 }
