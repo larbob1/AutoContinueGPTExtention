@@ -11,13 +11,17 @@
 </main>
 <script>
 const params=new URLSearchParams(location.search),mode=params.get("editor"),faults=params.get("faults")==="1",reloadTest=params.get("reload")==="1"||params.get("reload")==="starter"||location.pathname==="/c/reload-fixture",reloadStarter=params.get("reload")==="starter";
-if(mode==="contenteditable"||mode==="alternate-contenteditable"){
+if(mode==="contenteditable"||mode==="alternate-contenteditable"||mode==="unwrapped-contenteditable"){
  const old=document.querySelector("#prompt-textarea"),editor=document.createElement("div");
  editor.id=old.id;editor.contentEditable="true";editor.setAttribute("role","textbox");
  editor.setAttribute("aria-label","Prompt");old.replaceWith(editor);
 }
 const editor=document.querySelector("#prompt-textarea"),button=document.querySelector("button"),conversation=document.querySelector("#conversation");
 const idless=params.get("idless")==="1",markerless=params.get("markerless")==="1";
+if(mode==="unwrapped-contenteditable"||mode==="unwrapped-textarea"){
+ const old=editor.closest("form"),section=document.createElement("section"),inner=document.createElement("div");
+ old.replaceWith(section);section.append(inner,button);inner.append(editor);
+}
 const alternate=mode==="alternate-contenteditable"||mode==="alternate-textarea";
 if(alternate){
  editor.id="fixture-alternate-editor";editor.classList.add("fixture-alt-editor");

@@ -29,9 +29,24 @@ test("previously observed acceptance survives removal of older history",()=>{
  assert.equal(observed.responseComplete,true);
  assert.equal(observed.ownedDraft,false);
 });
-test("first acceptance never assumes a matching message without the baseline",()=>{
+test("exact locally attempted submission survives historical virtualization with new response evidence",()=>{
  const {raw,actions}=fixture();
  raw.turns=[next,answer];raw.draftText="";
+ assert.equal(actions.observe(verify).accepted,true);
+});
+test("new matching turn without response evidence cannot substitute for missing history",()=>{
+ const {raw,actions}=fixture();
+ raw.turns=[next];raw.draftText="";
+ assert.equal(actions.observe(verify).accepted,false);
+});
+test("intervening assistant blocks do not prevent acceptance of the one new local submission",()=>{
+ const {raw,actions}=fixture();
+ raw.turns=[u,a,{role:"assistant",id:"extra",text:"extra block"},next,answer];raw.draftText="";
+ assert.equal(actions.observe(verify).accepted,true);
+});
+test("multiple unseen user turns remain ambiguous",()=>{
+ const {raw,actions}=fixture();
+ raw.turns=[u,a,{role:"user",id:"other",text:"other"},next,answer];raw.draftText="";
  assert.equal(actions.observe(verify).accepted,false);
 });
 test("confirmed identity is not transferable to another message or document",()=>{

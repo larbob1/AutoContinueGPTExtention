@@ -42,4 +42,19 @@ const replacingEditor={...editor,closest:s=>s==="[data-chatgpt-composer]"?replac
 const replacingDoc={...doc,querySelectorAll:s=>s.includes("ProseMirror")?[replacingEditor]:[]};
 assert.equal(createDomEffects({document:replacingDoc,window:{},read:()=>observation}).send(observation,"great lets continue"),false);
 assert.equal(clicked,1);
-console.log("Shared composer target, alternate editor, ambiguity, visibility and replaced send control checks passed");
+// Exact chat editor in an ordinary section, with Send in a sibling.
+const section=node({tagName:"SECTION",querySelectorAll:s=>s.includes("Send prompt")?[button]:[]});
+const wrapper=node({tagName:"DIV",parentElement:section});
+const direct=node({tagName:"TEXTAREA",parentElement:wrapper});
+const directDoc=node({querySelectorAll:s=>s==="#prompt-textarea"?[direct]:[]});
+assert.equal(findComposerTargets(directDoc).editor,direct);
+assert.equal(findComposerTargets(directDoc).button,button);
+assert.equal(createDomEffects({document:directDoc,window:{},read:()=>observation}).send(observation,"great lets continue"),true);
+assert.equal(clicked,2);
+section.querySelectorAll=s=>s.includes("Send prompt")?[button,changed]:[];
+assert.equal(findComposerTargets(directDoc).button,null);
+assert.equal(createDomEffects({document:directDoc,window:{},read:()=>observation}).send(observation,"great lets continue"),false);
+section.querySelectorAll=()=>[];
+assert.equal(findComposerTargets(directDoc).editor,direct);
+assert.equal(findComposerTargets(directDoc).button,null);
+console.log("Shared composer target, wrapper-independent direct editor, ambiguity, visibility and replaced send control checks passed");

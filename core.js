@@ -111,7 +111,13 @@ function decide(state, obs, now) {
       return stable("send:"+obs.pageId+":"+obs.composerKey,t.composerMs,"confirming exact prompt and send readiness",
         ()=>act(state.expectedKind==="start"?"send-start":"send-repeat","composer ready",{phase:"verify",attempts:1,deadline:now+t.operationTimeoutMs}));
     }
-    if(now>=state.deadline&&obs.busy===false)return recover("composer preparation timed out");
+    // A changing editor or slow Send control is a local preparation problem,
+    // not a reason to abandon the conversation. Reassess an empty editor;
+    // retain an owned draft and keep waiting for its real Send control.
+    if(now>=state.deadline&&obs.busy===false){
+      if(!obs.draft)return reset("Rechecking composer",idle);
+      return reset("Waiting for Send control",{deadline:now+t.prepareTimeoutMs});
+    }
     if(obs.busy!==false||obs.ready!==true||!obs.composerKey)return reset(now>=state.deadline&&obs.busy!==true?"Composer readiness deadline exceeded; review required":"waiting for composer");
     if(obs.draft&&!obs.ownedDraft&&!state.replaceDraft)return reset("unexpected draft");
     // An identical draft is not necessarily an owned draft. When explicit

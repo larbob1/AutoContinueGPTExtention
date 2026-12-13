@@ -205,7 +205,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
       prior.operationPage!==o.pageId||prior.expectedKind!==kind||raw.draftText!==prompt)return false;
    if(action==="retry-send"&&!o.definiteSendFailure)return false;
    const previous=op;
-   op={...op,submitted:true};
+   op={...op,submitted:true,submissionBaseline:copyTurnEvidence(raw.turns)};
    delete op.sendAttempt;
    const submitted=op,at=clock();
    const applied=effects.send(raw,prompt);

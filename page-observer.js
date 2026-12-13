@@ -36,7 +36,24 @@ function classifyPage(raw,prior,operation={}){
  const pinned=known&&typeof operation.confirmedUserId==="string"&&!!operation.confirmedUserId&&
   typeof operation.documentId==="string"&&!!operation.documentId&&operation.documentId===raw.documentId&&
   operation.pageId===raw.pageId&&user?.id===operation.confirmedUserId;
- const candidate=pinned?user:known&&operation.baselineKnown===true?submissionCandidate(turns,operation.baselineUserId,operation.baselineAssistantId):null;
+ let candidate=pinned?user:known&&operation.baselineKnown===true?submissionCandidate(turns,operation.baselineUserId,operation.baselineAssistantId):null;
+ // A local Send attempt already has a before-click snapshot. Older DOM
+ // turns can disappear or additional assistant blocks can be inserted.
+ // Confirm the single new, exact user message using that snapshot and
+ // positive response evidence instead of requiring historical adjacency.
+ const baseline=operation.submissionBaseline;
+ if(!pinned&&candidate?.id!==user?.id&&known&&user&&operation.submitted===true&&
+    operation.baselineKnown===true&&operation.documentId===raw.documentId&&
+    typeof raw.documentId==="string"&&operation.pageId===raw.pageId&&
+    Array.isArray(baseline)&&raw.draftText===""&&!raw.manualInteraction&&
+    typeof user.id==="string"&&!user.id.startsWith("local-turn:")&&
+    renderedPromptMatches(user.text,expected)){
+  const oldIds=new Set(baseline.map(t=>t.id));
+  const newUsers=turns.filter(t=>t.role==="user"&&!oldIds.has(t.id));
+  const userIndex=turns.findIndex(t=>t.id===user.id);
+  const newAnswer=turns.slice(userIndex+1).some(t=>t.role==="assistant"&&!oldIds.has(t.id)&&t.text.trim());
+  if(newUsers.length===1&&newUsers[0].id===user.id&&(raw.generating===true||newAnswer))candidate=user;
+ }
  const matching=known&&operation.submitted===true&&!!user&&candidate?.role==="user"&&candidate.id===user.id&&user.id!==operation.baselineUserId&&renderedPromptMatches(user.text,expected)&&operation.pageId===raw.pageId;
  const accepted=matching&&raw.draftText==="";
  // Distinguish actual send failures from observation failures without
@@ -63,7 +80,7 @@ function classifyPage(raw,prior,operation={}){
   latestUserId:user?.id||null,latestAssistantId:assistant?.id||null};
 }
 // The observer and final DOM effects must agree on the exact target.
-const composerSendSelectors=["button[data-testid='send-button']","button[aria-label='Send prompt' i]","button[aria-label='Send message' i]","button[aria-label='Send' i]"];
+const composerSendSelectors=["button[data-testid='send-button']","button[data-testid='composer-send-button']","button[aria-label='Send prompt' i]","button[aria-label='Send message' i]","button[aria-label='Send' i]","button#composer-submit-button[aria-label^='Send' i]"];
 const composerStopSelectors=["button[data-testid='stop-button']","button[data-testid='stop-generating-button']","button[aria-label*='stop generating' i]","button[aria-label*='stop streaming' i]","button[aria-label='Stop response' i]","#composer-submit-button[aria-label='Stop' i]"];
 function composerVisible(e){return !!e&&e.isConnected&&e.getClientRects().length>0&&!e.closest("[hidden],[aria-hidden='true']")}
 // A layout rectangle alone is not proof that an interactive control is
@@ -83,45 +100,58 @@ function composerNodes(root,selectors){
  return [...new Set(selectors.flatMap(s=>Array.from(root.querySelectorAll(s)).filter(composerVisible)))];
 }
 function findComposerTargets(document){
- const outsideHistory=e=>!e.closest("[data-message-author-role],nav,aside,[role='dialog'],[aria-modal='true']");
- const primary=Array.from(document.querySelectorAll("#prompt-textarea")).filter(e=>composerInteractiveVisible(e)&&outsideHistory(e));
+ const outsideHistory=e=>!e.closest("[data-message-author-role],[data-conversation-role],[data-testid^='conversation-turn-'],article[data-turn],nav,aside,[role='dialog'],[aria-modal='true']");
  const isEditor=e=>!!e&&!e.disabled&&!e.readOnly&&(e.tagName==="TEXTAREA"||e.isContentEditable===true);
+ const usable=e=>composerInteractiveVisible(e)&&outsideHistory(e);
+ const primary=composerNodes(document,["#prompt-textarea","#prompt-textarea textarea","#prompt-textarea [contenteditable='true']","#mobile-composer-prompt","textarea[name='prompt-textarea']"]).filter(e=>usable(e)&&isEditor(e));
  const scope=e=>e.closest("[data-type='unified-composer']")||e.closest("[data-chatgpt-composer]")||e.closest("form");
- const result=(editor,composer)=>{
-  const buttons=composerNodes(composer,composerSendSelectors).filter(composerInteractiveVisible);
-  return {editor,composer,send:buttons,button:buttons.length===1?buttons[0]:null,problem:null};
- };
+ const sendIn=e=>composerNodes(e,composerSendSelectors).filter(usable);
+ const result=(editor,composer,buttons=sendIn(composer))=>({editor,composer,send:buttons,button:buttons.length===1?buttons[0]:null,problem:null});
  if(primary.length>1)return {problem:"editor-ambiguous"};
- if(primary.length===1&&isEditor(primary[0])){
-  const composer=scope(primary[0]);
-  return composer?result(primary[0],composer):{problem:"composer-unrecognized"};
+ if(primary.length===1){
+  const editor=primary[0],preferred=scope(editor);
+  // The editor is the anchor, not the website's choice of wrapper tag.
+  // Search outward for its associated chat controls; never select an
+  // ambiguous Send or a control in history, sidebar or dialog.
+  if(preferred){
+   const buttons=sendIn(preferred);
+   if(buttons.length)return result(editor,preferred,buttons);
+  }
+  let idleScope=null;
+  for(let parent=editor.parentElement;parent;parent=parent.parentElement){
+   const buttons=sendIn(parent);
+   if(buttons.length)return result(editor,parent,buttons);
+   if(!idleScope&&composerNodes(parent,[...composerStopSelectors,...idleComposerSelectors]).filter(usable).length===1)idleScope=parent;
+   if(parent.tagName==="BODY"||parent.tagName==="HTML")break;
+  }
+  // A blank editor may show Voice instead of Send until text is inserted.
+  // The subsequent Send lookup will resolve the newly available control.
+  return result(editor,preferred||idleScope||editor.parentElement||editor,[]);
  }
- // Alternate editors must belong to a recognized chat composer or a
- // form with a chat send/stop control. Never use generic page textboxes.
+ // Less specific editor selectors still need a genuine chat association.
  const candidates=composerNodes(document,[
-  "#mobile-composer-prompt","textarea[name='prompt-textarea']",
-  "#prompt-textarea textarea","#prompt-textarea [contenteditable='true']",
   "form .ProseMirror[contenteditable='true']","form [contenteditable='true'][role='textbox']",
-  "[data-type='unified-composer'] [contenteditable='true']",
-  "[data-type='unified-composer'] textarea","[data-chatgpt-composer] [contenteditable='true']",
-  "[data-chatgpt-composer] textarea"
- ]).filter(e=>composerInteractiveVisible(e)&&isEditor(e)&&outsideHistory(e));
+  "[data-type='unified-composer'] [contenteditable='true']","[data-type='unified-composer'] textarea",
+  "[data-chatgpt-composer] [contenteditable='true']","[data-chatgpt-composer] textarea"
+ ]).filter(e=>usable(e)&&isEditor(e));
  const scoped=candidates.map(editor=>({editor,composer:scope(editor)})).filter(({editor,composer})=>{
   if(!composer)return false;
   if(editor.closest("[data-type='unified-composer']")||editor.closest("[data-chatgpt-composer]"))return true;
-  return composerNodes(composer,[...composerSendSelectors,...composerStopSelectors]).length>0;
+  return composerNodes(composer,[...composerSendSelectors,...composerStopSelectors]).some(usable);
  });
  if(scoped.length>1)return {problem:"editor-ambiguous"};
  if(scoped.length===1)return result(scoped[0].editor,scoped[0].composer);
- return {problem:primary.length||candidates.length?"composer-unrecognized":"editor-missing"};
+ return {problem:candidates.length?"composer-unrecognized":"editor-missing"};
 }
 // Rich-text editors can expose an empty paragraph or invisible caret marker
 // as rendered text. Preserve any actual text exactly; only collapse an
 // otherwise empty editor with no embedded objects or noneditable content.
 function composerInteraction(document,event){
- const {editor,composer}=findComposerTargets(document);
+ const {editor,composer,send=[]}=findComposerTargets(document);
  const path=event.composedPath();
  if(!editor||!composer)return ["beforeinput","paste","drop"].includes(event.type);
+ // A broad common ancestor is not itself an input surface.
+ if(["MAIN","BODY","HTML"].includes(composer.tagName))return path.includes(editor)||send.some(button=>path.includes(button));
  return path.includes(editor)||path.includes(composer);
 }
 function readComposerDraft(editor){
@@ -160,6 +190,9 @@ function readConversationTurns(document,identity){
  const combined=Array.from(document.querySelectorAll(selectors.join(","))).filter(composerVisible);
  // Keep compatibility with minimal synthetic DOM adapters.
  const found=combined.length?combined:composerNodes(document,selectors);
+ if(!found.length&&typeof document.querySelector==="function"&&!document.querySelector("main")){
+  found.push(...composerNodes(document,["[data-message-author-role]","[data-conversation-role='user'],[data-conversation-role='assistant']"]));
+ }
  const role=e=>{
   const direct=e.getAttribute("data-message-author-role")||e.getAttribute("data-conversation-role")||e.getAttribute("data-turn");
   const key=e.getAttribute("data-chatgpt-search-unit-key")||"";
@@ -170,7 +203,7 @@ function readConversationTurns(document,identity){
  // Exclude role-bearing nodes inside the actual editor or a modal. A
  // quoted preview or draft must never become transcript evidence.
  const messages=found.filter(e=>["user","assistant"].includes(role(e))&&
-  !e.closest("#prompt-textarea,[contenteditable='true'],[role='dialog'],[aria-modal='true']"));
+  !e.closest("#prompt-textarea,[contenteditable='true'],nav,aside,[role='dialog'],[aria-modal='true']"));
  const set=new Set(messages);
  const roots=messages.filter(e=>{
   for(let p=e.parentElement;p;p=p.parentElement)if(set.has(p)&&role(p)===role(e))return false;
@@ -245,7 +278,7 @@ function readPage(document,env){
  const completionControls="button[data-testid='copy-turn-action-button'],button[data-testid='good-response-turn-action-button'],button[data-testid='bad-response-turn-action-button'],button[data-testid='regenerate-button'],button[aria-label='Copy response' i],button[aria-label='Good response' i],button[aria-label='Bad response' i],button[aria-label='Read aloud' i]";
  const hasAnswer=!!(knownTurns&&last?.role==="assistant"&&last.text.trim()&&turns.slice(0,-1).some(t=>t.role==="user"));
  const marker=hasAnswer&&!!last.container&&Array.from(last.container.querySelectorAll(completionControls)).some(composerInteractiveVisible);
- const main=!!document.querySelector("main"),loaded=document.readyState!=="loading"&&main;
+ const main=!!document.querySelector("main"),loaded=document.readyState!=="loading"&&(main||editorOk);
  // Some layouts indicate work on the composer or the latest turn
  // rather than exposing a conventional Stop button. A positive busy
  // attribute must override all completion evidence.
@@ -275,7 +308,7 @@ function readPage(document,env){
  const navigationAllowed=(route==="/"||ordinary)&&(temporary.length===0||temporary.length===1&&temporary[0]==="true");
  const navigationTarget=navigationAllowed?(temporary.length?"/?temporary-chat=true":"/"):null;
  const login=all("a[href*='/auth/login'],button[data-testid='login-button']").length>0;
- const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress'],[aria-label*='remove attachment' i],[aria-label*='remove file' i],[data-attachment-id]").some(attachmentEvidence);
+ const attachments=local("[data-testid*='attachment'],[data-testid*='file-preview'],[data-testid*='upload-progress'],[aria-label*='remove attachment' i],[aria-label*='remove file' i],[data-attachment-id]").filter(e=>!e.closest("[data-message-author-role],[data-conversation-role],[data-testid^='conversation-turn-'],nav,aside,[role='dialog']")).some(attachmentEvidence);
  const pageProblem=login?"login":target.problem;
  const error=alerts.some(t=>/^(?:something went wrong|network error|failed to send)/i.test(t));
  const composerKey=editorOk?env.identity(editable):null;
@@ -293,7 +326,7 @@ function readPage(document,env){
  return {supported,authenticated:editorOk&&!login,online:env.online===true,pageId:env.pageId,documentId:env.documentId,conversationKey:ordinary||scoped?route.replace(/\/$/,""):null,composerKey,
   pageProblem,navigationAllowed,navigationTarget,
   composerKnown:editorOk,pageLoaded:loaded,readinessProblem,
-  turnsKnown:main&&knownTurns&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
+  turnsKnown:(main||editorOk)&&knownTurns&&(turns.length>0||route==="/"&&editorOk),turns,blankRoute:route==="/",
   generating:generating?true:editorOk&&completion?false:editorOk&&route==="/"&&turns.length===0?false:undefined,
   completionMarker:completion,draftText:editorOk?readComposerDraft(editable):null,
   sendEnabled:send.length===1&&!send[0].disabled&&send[0].getAttribute("aria-disabled")!=="true",
