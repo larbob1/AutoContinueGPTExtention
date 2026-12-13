@@ -25,5 +25,5 @@ obs=classifyPage(readPage(streamDoc,env),state);
 assert.equal(obs.busy,true);assert.equal(decide(state,obs,0).action,"wait");
 assistantWrap.querySelectorAll=()=>[];
 obs=classifyPage(readPage(doc,env),state);
-assert.equal(obs.busy,undefined);assert.match(decide(state,obs,0).reason,/completion control/);
+assert.equal(obs.busy,undefined);assert.match(decide(state,obs,0).reason,/idle composer or response completion/);
 console.log("Alternate conversation roles, nested identity, completion controls and active streaming checks passed");

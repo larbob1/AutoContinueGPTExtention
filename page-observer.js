@@ -155,6 +155,19 @@ function readConversationTurns(document,identity){
   return e;
  });
 }
+// An idle composer control is independent of optional response feedback UI.
+const idleComposerSelectors=["button[data-testid='composer-speech-button']","button[data-testid='voice-mode-button']","button[aria-label='Start voice mode' i]","button[aria-label='Start voice' i]"];
+function createCompletionTracker(clock=Date.now){
+ let prior=null;
+ return (key)=>{
+  if(!key){prior=null;return false}
+  const now=clock();
+  if(!Number.isFinite(now)){prior=null;return false}
+  if(!prior||prior.key!==key||now<prior.at||now-prior.at>5000)prior={key,since:now,at:now};
+  else prior.at=now;
+  return now-prior.since>=3000;
+ };
+}
 function readPage(document,env){
  const q=s=>Array.from(document.querySelectorAll(s));
  const visible=composerVisible;
@@ -173,10 +186,18 @@ function readPage(document,env){
  const last=observedTurns.at(-1);
  const knownTurns=turns.every(t=>["user","assistant"].includes(t.role)&&typeof t.id==="string"&&t.id.length>0)&&new Set(turns.map(t=>t.id)).size===turns.length;
  const completionControls="button[data-testid='copy-turn-action-button'],button[data-testid='good-response-turn-action-button'],button[data-testid='bad-response-turn-action-button'],button[data-testid='regenerate-button'],button[aria-label='Copy response' i],button[aria-label='Good response' i],button[aria-label='Bad response' i],button[aria-label='Read aloud' i]";
- const completion=!!(knownTurns&&last?.role==="assistant"&&last.text.trim()&&turns.slice(0,-1).some(t=>t.role==="user")&&last.container&&Array.from(last.container.querySelectorAll(completionControls)).some(visible));
+ const hasAnswer=!!(knownTurns&&last?.role==="assistant"&&last.text.trim()&&turns.slice(0,-1).some(t=>t.role==="user"));
+ const marker=hasAnswer&&!!last.container&&Array.from(last.container.querySelectorAll(completionControls)).some(visible);
  const main=!!document.querySelector("main"),loaded=document.readyState!=="loading"&&main;
  const generating=stop.length>0||streaming.length>0;
- const readinessProblem=!loaded?"page-loading":generating?"generating":!knownTurns?"turn-identity":!turns.length&&env.pathname!=="/"?"turns-missing":turns.length&&last?.role!=="assistant"?"awaiting-assistant":turns.length&&!completion?"completion-marker":null;
+ // Send (even disabled for an empty draft) or an idle voice control is
+ // positive composer-mode evidence. Require unchanged answer text and
+ // identity for three seconds, and reset on any active-generation signal.
+ const idleControl=send.length===1||!!composer&&composerNodes(composer,idleComposerSelectors).length===1;
+ const fallbackEligible=loaded&&editorOk&&hasAnswer&&!generating&&idleControl;
+ const stableIdle=typeof env.completionTracker==="function"&&env.completionTracker(fallbackEligible?JSON.stringify([env.pageId,last.id,last.text]):null);
+ const completion=!!(hasAnswer&&!generating&&(marker||stableIdle));
+ const readinessProblem=!loaded?"page-loading":generating?"generating":!knownTurns?"turn-identity":!turns.length&&env.pathname!=="/"?"turns-missing":turns.length&&last?.role!=="assistant"?"awaiting-assistant":turns.length&&!completion?(fallbackEligible?"completion-settling":"completion-marker"):null;
  const alerts=all("[role='alert'],[data-testid='error-message']").filter(e=>!e.closest("[data-message-author-role],#prompt-textarea")).map(e=>text(e).trim());
  const usage=alerts.some(t=>/^(?:you(?:'|’)ve (?:reached|hit) (?:your |the )?(?:usage|message|rate|(?:free|plus|pro|go) plan) limit|too many requests|usage limit (?:reached|exceeded)|rate limit (?:reached|exceeded))/i.test(t));
  const full=alerts.some(t=>/^(?:this conversation (?:has reached|is at) (?:its |the )?(?:maximum|limit)|you(?:'|’)ve reached the maximum length for this conversation)/i.test(t));
@@ -205,4 +226,4 @@ function readPage(document,env){
   // authorize retries. Explicit recovery evidence is a separate future adapter.
   serviceAvailable:false,submitRejected:false,navigationRejected:false,guardToken:env.guardToken};
 }
-if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction,readConversationTurns};
+if(typeof module!=="undefined")module.exports={classifyPage,readPage,findComposerTargets,readComposerDraft,attachmentEvidence,composerInteraction,readConversationTurns,createCompletionTracker};

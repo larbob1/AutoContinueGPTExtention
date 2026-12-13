@@ -146,6 +146,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--editor", choices=("textarea", "contenteditable", "alternate-textarea", "alternate-contenteditable"), default="textarea")
     parser.add_argument("--idless", action="store_true")
+    parser.add_argument("--markerless", action="store_true")
     args = parser.parse_args()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -162,7 +163,7 @@ def main():
             driver, log_path = start_firefox(options, Path(tmp))
             with driver:
                 driver.install_addon(str(archive), temporary=True)
-                driver.get(f"http://127.0.0.1:{server.server_port}/" + ("c/existing" if args.idless else "") + f"?editor={args.editor}" + ("&idless=1" if args.idless else ""))
+                driver.get(f"http://127.0.0.1:{server.server_port}/" + ("c/existing" if args.idless else "") + f"?editor={args.editor}" + ("&idless=1" if args.idless else "") + ("&markerless=1" if args.markerless else ""))
                 wait = WebDriverWait(driver, 60)
                 def control(name):
                     return driver.find_element(By.ID, "autocontinue-firefox-panel").shadow_root.find_element(By.ID, name)

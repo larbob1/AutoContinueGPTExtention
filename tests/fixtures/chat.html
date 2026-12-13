@@ -17,7 +17,7 @@ if(mode==="contenteditable"||mode==="alternate-contenteditable"){
  editor.setAttribute("aria-label","Prompt");old.replaceWith(editor);
 }
 const editor=document.querySelector("#prompt-textarea"),button=document.querySelector("button"),conversation=document.querySelector("#conversation");
-const idless=params.get("idless")==="1";
+const idless=params.get("idless")==="1",markerless=params.get("markerless")==="1";
 const alternate=mode==="alternate-contenteditable"||mode==="alternate-textarea";
 if(alternate){
  editor.id="fixture-alternate-editor";editor.classList.add("fixture-alt-editor");
@@ -52,7 +52,7 @@ function turn(role,text,id){
 }
 function completed(id){
  const a=turn("assistant","Synthetic completed response "+n,id);
- const copy=document.createElement("button");copy.type="button";if(alternate)copy.setAttribute("aria-label","Copy response");else copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";a.append(copy);
+ const copy=document.createElement("button");copy.type="button";if(alternate)copy.setAttribute("aria-label","Copy response");else copy.dataset.testid="copy-turn-action-button";copy.textContent="Copy";if(!markerless)a.append(copy);
  busy=false;if(alternate){button.removeAttribute("data-testid");button.setAttribute("aria-label","Send prompt")}else button.dataset.testid="send-button";button.textContent="Send";button.disabled=!draft();
  window.completedAt.push(Date.now());persist();
 }

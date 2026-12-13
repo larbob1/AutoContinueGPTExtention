@@ -94,7 +94,7 @@ function decide(state, obs, now) {
     return reset("waiting for insertion or send button");
   }
   if(obs.busy!==false||obs.ready!==true||!(obs.blank===true||obs.responseComplete===true)||!obs.readyKey){
-    const messages={"page-loading":"Waiting for chat page to load","generating":"Response generating; waiting for completion","turn-identity":"Conversation message identities unavailable or ambiguous","turns-missing":"Conversation messages not detected","awaiting-assistant":"Waiting for an assistant response","completion-marker":"Assistant response found; completion control not detected","service-error":"ChatGPT reports an error; waiting for recovery"};
+    const messages={"page-loading":"Waiting for chat page to load","generating":"Response generating; waiting for completion","turn-identity":"Conversation message identities unavailable or ambiguous","turns-missing":"Conversation messages not detected","awaiting-assistant":"Waiting for an assistant response","completion-marker":"Waiting for an idle composer or response completion","completion-settling":"Confirming stable response and idle composer","service-error":"ChatGPT reports an error; waiting for recovery"};
     return reset(messages[obs.readinessProblem]||"Waiting for confirmed chat readiness");
   }
   const kind=obs.blank?"start":"repeat";
