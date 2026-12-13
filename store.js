@@ -1,5 +1,5 @@
 "use strict";
-function createStore({storage,makeId,clock=Date.now}){
+function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
   if(!storage||typeof makeId!=="function")throw Error("Storage and ID generator required");
   let queue=Promise.resolve();
   const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
@@ -7,7 +7,9 @@ function createStore({storage,makeId,clock=Date.now}){
   const defaults=()=>({startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false});
   const tabKey=id=>{if(typeof id!=="string"||!/^[a-zA-Z0-9-]{1,100}$/.test(id))throw Error("Invalid session identity");return prefix+"tab:"+id};
   const libraryKey=prefix+"library";
-  const get=async key=>(await storage.get(key))[key];
+  // A read has no side effect. On timeout, abandon its result before any
+  // subsequent write can begin. Never release the queue on a pending write.
+  const get=async key=>(await readDeadline(()=>storage.get(key)))[key];
   const put=(key,value)=>storage.set({[key]:value});
   function settings(s){
     if(!s||typeof s.startingPrompt!=="string"||!s.startingPrompt.trim()||typeof s.repeatingPrompt!=="string"||!s.repeatingPrompt.trim()||typeof s.replaceDraft!=="boolean")throw Error("Both prompts and explicit draft policy required");
