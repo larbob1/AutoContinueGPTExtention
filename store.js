@@ -73,8 +73,13 @@ function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
     arm:(id,revision)=>serial(id,async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Already enabled");settings(old.settings);const epoch=makeId();if(typeof epoch!=="string"||!epoch||epoch===old.epoch)throw Error("Invalid new lease");return save(id,old,{enabled:true,epoch,checkpoint:null,progress:{epoch,startedAt:clock(),lastProgressAt:clock(),sequence:0,lastAssistantId:null}})}),
     stop:id=>serial(id,async()=>{const old=await tab(id);return save(id,old,{enabled:false,epoch:null,checkpoint:null,progress:null})}),
     checkpoint:(id,epoch,revision,value)=>serial(id,async()=>{const old=await tab(id);if(!lease(old,epoch))throw Error("Run stopped or replaced");expect(old,revision);const clean=checkpoint(value),at=clock();
+      const previous=old.checkpoint?.state;
+      // Keep previously verified starter identity immutable for the entire
+      // response phase. Omitting the pair must not allow later substitution.
+      if(previous?.phase==="response"&&previous.acceptedStarterConversation!=null&&clean.phase==="response"&&
+         (clean.expectedKind!=="start"||clean.acceptedStarterConversation!==previous.acceptedStarterConversation||clean.acceptedStarterUser!==previous.acceptedStarterUser))
+        throw Error("Accepted starter evidence must be preserved");
       if(clean.acceptedStarterConversation!=null){
-        const previous=old.checkpoint?.state;
         if(!previous||!["verify","response"].includes(previous.phase)||previous.expectedKind!=="start"||
            (previous.acceptedStarterConversation!=null&&(previous.acceptedStarterConversation!==clean.acceptedStarterConversation||previous.acceptedStarterUser!==clean.acceptedStarterUser)))throw Error("Unexpected accepted starter evidence");
       }

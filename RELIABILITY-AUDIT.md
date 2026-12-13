@@ -55,3 +55,7 @@ Startup diagnostics failed after identity isolation because an unsuccessful writ
 
 ### Unexpected Firefox process exit gate
 Added an independent abrupt-crash variant of the disposable profile restart harness, restricted to the verified test process via Linux pidfd, with exact restored-tab, saved-prompt, no-silent-rearm and explicit recovery assertions. No production changes. CI result pending; this is not automatic resumption after a full browser process crash.
+
+
+### Accepted starter pin integrity
+Prevented removal or replacement of an accepted starter identity while the response phase is ongoing. 11 new assertions passed and the original accepted-starter reload regression remains intact. This does not solve unobserved starter acceptance before navigation.
