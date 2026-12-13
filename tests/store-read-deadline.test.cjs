@@ -17,9 +17,10 @@ async function tests(createStore){
  holdRead=true;check("preset read timeout rejects",!(await outcome(s.savePreset(0,{name:"test",prompt:"prompt"}))).ok&&writes===3);
  const armedA=await s.arm("a",a.revision);check("same tab recovers on fresh read",armedA.enabled&&writes===4);
  holdWrite=true;const stopping=s.stop("a");await writeStarted;
- let otherDone=false;const other=s.read("b").then(v=>{otherDone=true;return v});
- await Promise.resolve();await Promise.resolve();check("unsettled mutation retains queue ownership",!otherDone);
- releaseWrite();check("stop completes after actual write settlement",!(await stopping).enabled&&(await other).enabled);
+ let sameDone=false;const same=s.read("a").then(v=>{sameDone=true;return v});
+ await Promise.resolve();await Promise.resolve();check("unsettled mutation retains same-record queue ownership",!sameDone);
+ const other=await s.read("b");check("unsettled mutation does not block another record",other.enabled&&!sameDone);
+ releaseWrite();check("stop completes after actual write settlement",!(await stopping).enabled&&!(await same).enabled);
  check("stopped lease cannot authorize",!(await s.authorize("a",armedA.epoch,armedA.revision)));
  return R;
 }

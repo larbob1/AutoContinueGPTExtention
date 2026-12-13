@@ -1,8 +1,18 @@
 "use strict";
 function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
   if(!storage||typeof makeId!=="function")throw Error("Storage and ID generator required");
-  let queue=Promise.resolve(),libraryQueue=Promise.resolve();
-  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
+  const queues=new Map();
+  let libraryQueue=Promise.resolve();
+  // Each authoritative record has its own ordered lane. Never release a
+  // lane while a mutation of that record is still unsettled.
+  function serial(id,fn){
+    let key;
+    try{key=tabKey(id)}catch(error){return Promise.reject(error)}
+    const job=(queues.get(key)||Promise.resolve()).then(fn);
+    const tail=job.catch(()=>{});queues.set(key,tail);
+    tail.then(()=>{if(queues.get(key)===tail)queues.delete(key)});
+    return job;
+  }
   // Presets use a distinct storage key and cannot authorize a run.
   const serialLibrary=fn=>{const p=libraryQueue.then(fn);libraryQueue=p.catch(()=>{});return p};
   const prefix="autocontinue:v1:";
@@ -58,11 +68,11 @@ function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
     return v;
   }
   return {
-    read:id=>serial(()=>tab(id)),
-    saveSettings:(id,revision,value)=>serial(async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Stop before editing");return save(id,old,{settings:settings(value)})}),
-    arm:(id,revision)=>serial(async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Already enabled");settings(old.settings);const epoch=makeId();if(typeof epoch!=="string"||!epoch||epoch===old.epoch)throw Error("Invalid new lease");return save(id,old,{enabled:true,epoch,checkpoint:null,progress:{epoch,startedAt:clock(),lastProgressAt:clock(),sequence:0,lastAssistantId:null}})}),
-    stop:id=>serial(async()=>{const old=await tab(id);return save(id,old,{enabled:false,epoch:null,checkpoint:null,progress:null})}),
-    checkpoint:(id,epoch,revision,value)=>serial(async()=>{const old=await tab(id);if(!lease(old,epoch))throw Error("Run stopped or replaced");expect(old,revision);const clean=checkpoint(value),at=clock();
+    read:id=>serial(id,()=>tab(id)),
+    saveSettings:(id,revision,value)=>serial(id,async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Stop before editing");return save(id,old,{settings:settings(value)})}),
+    arm:(id,revision)=>serial(id,async()=>{const old=await tab(id);expect(old,revision);if(old.enabled)throw Error("Already enabled");settings(old.settings);const epoch=makeId();if(typeof epoch!=="string"||!epoch||epoch===old.epoch)throw Error("Invalid new lease");return save(id,old,{enabled:true,epoch,checkpoint:null,progress:{epoch,startedAt:clock(),lastProgressAt:clock(),sequence:0,lastAssistantId:null}})}),
+    stop:id=>serial(id,async()=>{const old=await tab(id);return save(id,old,{enabled:false,epoch:null,checkpoint:null,progress:null})}),
+    checkpoint:(id,epoch,revision,value)=>serial(id,async()=>{const old=await tab(id);if(!lease(old,epoch))throw Error("Run stopped or replaced");expect(old,revision);const clean=checkpoint(value),at=clock();
       if(clean.acceptedStarterConversation!=null){
         const previous=old.checkpoint?.state;
         if(!previous||!["verify","response"].includes(previous.phase)||previous.expectedKind!=="start"||
@@ -74,7 +84,7 @@ function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
       if(old.checkpoint?.state?.phase==="response"&&clean.phase==="idle"&&typeof completion==="string"&&completion.length>0&&completion.length<=1024&&completion!==progress.lastAssistantId&&at>=progress.lastProgressAt)
         progress={...progress,lastProgressAt:at,sequence:progress.sequence+1,lastAssistantId:completion};
       return save(id,old,{checkpoint:{updated:at,state:clean},progress})}),
-    authorize:(id,epoch,revision)=>serial(async()=>{const old=await tab(id);return lease(old,epoch)&&old.revision===revision}),
+    authorize:(id,epoch,revision)=>serial(id,async()=>{const old=await tab(id);return lease(old,epoch)&&old.revision===revision}),
     listPresets:()=>serialLibrary(library),
     savePreset:(revision,value)=>serialLibrary(async()=>{
       const old=await library();expect(old,revision);

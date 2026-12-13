@@ -27,3 +27,7 @@ Run 49051480813 contenteditable smoke failed before addon installation with a Ma
 
 ### Optional preset write isolation
 The optional preset library now has a separate serialized storage and bridge lane. Sender and identity admission, freshness, closed-tab admission and revision checks remain in force. 12 integrated assertions passed, including unrelated checkpoint and Stop during a pending preset write. This is not isolation from a globally blocked storage backend or an authoritative run mutation.
+
+
+### Authoritative storage lane separation (first stage)
+Local store transactions are now ordered per tab record, with independent preset library access. 12 new assertions passed. Global bridge admission/dispatch is unchanged in this stage, so end-to-end isolation and globally stalled backend recovery remain unresolved.
