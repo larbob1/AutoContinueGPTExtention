@@ -1,8 +1,10 @@
 "use strict";
 function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
   if(!storage||typeof makeId!=="function")throw Error("Storage and ID generator required");
-  let queue=Promise.resolve();
+  let queue=Promise.resolve(),libraryQueue=Promise.resolve();
   const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
+  // Presets use a distinct storage key and cannot authorize a run.
+  const serialLibrary=fn=>{const p=libraryQueue.then(fn);libraryQueue=p.catch(()=>{});return p};
   const prefix="autocontinue:v1:";
   const defaults=()=>({startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false});
   const tabKey=id=>{if(typeof id!=="string"||!/^[a-zA-Z0-9-]{1,100}$/.test(id))throw Error("Invalid session identity");return prefix+"tab:"+id};
@@ -73,8 +75,8 @@ function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
         progress={...progress,lastProgressAt:at,sequence:progress.sequence+1,lastAssistantId:completion};
       return save(id,old,{checkpoint:{updated:at,state:clean},progress})}),
     authorize:(id,epoch,revision)=>serial(async()=>{const old=await tab(id);return lease(old,epoch)&&old.revision===revision}),
-    listPresets:()=>serial(library),
-    savePreset:(revision,value)=>serial(async()=>{
+    listPresets:()=>serialLibrary(library),
+    savePreset:(revision,value)=>serialLibrary(async()=>{
       const old=await library();expect(old,revision);
       const name=typeof value?.name==="string"?value.name.trim():"";
       if(!name||name.length>100||typeof value?.prompt!=="string"||!value.prompt.trim())throw Error("Invalid prompt name or text");
@@ -86,7 +88,7 @@ function createStore({storage,makeId,clock=Date.now,readDeadline=task=>task()}){
       if(index<0)items.push(item);else items[index]=item;
       const next={revision:old.revision+1,items};await put(libraryKey,next);return {...next,preset:item};
     }),
-    deletePreset:(revision,id)=>serial(async()=>{const old=await library();expect(old,revision);if(!old.items.some(x=>x.id===id))throw Error("Preset no longer exists");const next={revision:old.revision+1,items:old.items.filter(x=>x.id!==id)};await put(libraryKey,next);return next})
+    deletePreset:(revision,id)=>serialLibrary(async()=>{const old=await library();expect(old,revision);if(!old.items.some(x=>x.id===id))throw Error("Preset no longer exists");const next={revision:old.revision+1,items:old.items.filter(x=>x.id!==id)};await put(libraryKey,next);return next})
   };
 }
 if(typeof module!=="undefined")module.exports={createStore};

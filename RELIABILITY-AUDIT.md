@@ -23,3 +23,7 @@ Priorities: R-01 first, then offline integration evidence for R-04/R-05/R-08; ad
 
 ### CI infrastructure incident
 Run 49051480813 contenteditable smoke failed before addon installation with a Marionette NEW_SESSION decode error. A bounded, startup-only retry and separate diagnostic logs are now implemented for this specific error in the smoke harness. This is not a production extension change, nor a fix for frozen Firefox sessions. Retest required.
+
+
+### Optional preset write isolation
+The optional preset library now has a separate serialized storage and bridge lane. Sender and identity admission, freshness, closed-tab admission and revision checks remain in force. 12 integrated assertions passed, including unrelated checkpoint and Stop during a pending preset write. This is not isolation from a globally blocked storage backend or an authoritative run mutation.

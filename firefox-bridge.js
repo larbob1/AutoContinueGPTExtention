@@ -3,8 +3,9 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
  const key="autocontinue-tab-identity-v1",prefix="autocontinue-live-lease-v1:";
  const claims=new Map(),blocked=new Set(),stopVersions=new Map(),pendingStops=new Map(),pendingCommands=new Map();
  const closedTabs=new Set(),pendingRemovals=new Map();
- let queue=Promise.resolve();
+ let queue=Promise.resolve(),libraryQueue=Promise.resolve();
  const serial=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p};
+ const serialLibrary=fn=>{const p=libraryQueue.then(fn);libraryQueue=p.catch(()=>{});return p};
  const allowed=url=>typeof url==="string"&&/^https:\/\/(?:chatgpt\.com|chat\.openai\.com)(?:\/|$)/.test(url);
  const fail=code=>{const error=Error(code);error.diagnosticCode=code;throw error};
  const checked=async(code,fn)=>{try{return await fn()}catch{fail(code)}};
@@ -58,13 +59,14 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
   const version=()=>stopVersions.get(tab)||0;
   let ticket=version();
   const guarded=["arm","checkpoint","authorize","acquireAction"].includes(message.type);
+  const libraryCommand=["listPresets","savePreset","deletePreset"].includes(message.type);
   const current=()=>ticket===version()&&!pendingStops.has(tab)&&!closedTabs.has(tab);
   if(message.type==="stop"){
    ticket=version()+1;stopVersions.set(tab,ticket);pendingStops.set(tab,ticket);
    // Local admission gate is immediate, even when the durable queue is stalled.
    for(const [id,owner] of claims)if(owner===tab)blocked.add(id);
   }else if(guarded&&!current())return Promise.reject(Error("Stop pending"));
-  const job=serial(async()=>{
+  const admitted=serial(async()=>{
    fresh();
    if(closedTabs.has(tab)&&message.type!=="stop")fail("TAB_CLOSED");
    if(guarded&&!current())throw Error("Stop superseded action");
@@ -82,9 +84,9 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
     if(pendingStops.get(tab)===ticket)pendingStops.delete(tab);
     return stopped;
    }
-   if(message.type==="listPresets")return checked("PRESET_READ",()=>store.listPresets());
-   if(message.type==="savePreset")return store.savePreset(message.revision,message.value);
-   if(message.type==="deletePreset")return store.deletePreset(message.revision,message.id);
+   // Keep sender and identity admission serialized, but do not hold the
+   // run queue while awaiting unrelated preset storage.
+   if(libraryCommand)return null;
    const record=await safeRead(id,tabId);
    fresh();
    if(closedTabs.has(tab)&&message.type!=="stop")fail("TAB_CLOSED");
@@ -113,6 +115,13 @@ function createFirefoxBridge({api,store,makeId,scheduler=null,clock=Date.now,max
      {const allowed=!blocked.has(id)&&record.enabled&&await store.authorize(id,message.epoch,message.revision);fresh();return allowed&&current()}
    }
   });
+  const job=libraryCommand?admitted.then(()=>serialLibrary(async()=>{
+   fresh();
+   if(closedTabs.has(tab))fail("TAB_CLOSED");
+   if(message.type==="listPresets")return checked("PRESET_READ",()=>store.listPresets());
+   if(message.type==="savePreset")return store.savePreset(message.revision,message.value);
+   return store.deletePreset(message.revision,message.id);
+  })):admitted;
   pendingCommands.set(commandKey,job);
   const release=()=>{if(pendingCommands.get(commandKey)===job)pendingCommands.delete(commandKey)};
   job.then(release,release);
