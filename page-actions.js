@@ -3,6 +3,16 @@ let adapterSequence=0;
 const resolveComposerTargets=typeof module!=="undefined"&&module.exports?require("./page-observer.js").findComposerTargets:findComposerTargets;
 const resolveSubmissionCandidate=typeof module!=="undefined"&&module.exports?require("./page-observer.js").submissionCandidate:submissionCandidate;
 const matchRenderedPrompt=typeof module!=="undefined"&&module.exports?require("./page-observer.js").renderedPromptMatches:renderedPromptMatches;
+// Compare the exact role/identity/text of every observed turn without
+// serializing transcript text on every guard check. No hashing, truncation,
+// or cached DOM assumptions: changed historical content still blocks effects.
+function sameTurnEvidence(a,b){
+ if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return false;
+ return a.every((t,i)=>t?.role===b[i]?.role&&t?.id===b[i]?.id&&t?.text===b[i]?.text);
+}
+function copyTurnEvidence(turns){
+ return Array.isArray(turns)?turns.map(t=>({role:t?.role,id:t?.id,text:t?.text})):null;
+}
 function createInputScope(){
  let editor=null;
  return {run(target,fn){const previous=editor;editor=target;try{return fn()}finally{editor=previous}},
@@ -14,8 +24,11 @@ function createPageActions({read,classify,effects,clock=Date.now}){
  function snapshot(prior){
   const raw=read();
   // Keep the comparison private; only the opaque revision leaves this adapter.
-  const signature=JSON.stringify(raw);
-  if(signature!==lastSignature){lastSignature=signature;revision++}
+  const {turns,...rest}=raw;
+  const signature=JSON.stringify(rest);
+  if(!lastSignature||signature!==lastSignature.metadata||!sameTurnEvidence(turns,lastSignature.turns)){
+   lastSignature={metadata:signature,turns:copyTurnEvidence(turns)};revision++;
+  }
   // Reconcile a delayed site-side editor update only for our own recent
   // insertion into an empty composer, on the exact unchanged baseline.
   // Trusted composer input invalidates the operation before this can run.
@@ -27,7 +40,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
     raw.pageId===op.pageId&&raw.documentId===op.documentId&&raw.composerKey===op.composerKey&&
     raw.online===true&&raw.supported===true&&raw.authenticated===true&&raw.pageLoaded===true&&raw.turnsKnown===true&&
     raw.generating===false&&raw.usageLimited===false&&raw.attachment===false&&!raw.manualInteraction&&!raw.error&&!raw.contextFull&&
-    JSON.stringify(raw.turns)===pending.turns;
+    sameTurnEvidence(raw.turns,pending.turns);
    if(!same||raw.draftText!==""&&raw.draftText!==expected)delete op.pendingInsertion;
    else if(raw.draftText===expected){op.owned=true;delete op.pendingInsertion}
   }
@@ -76,7 +89,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
     raw.online===true&&raw.supported===true&&raw.authenticated===true&&raw.pageLoaded===true&&
     raw.turnsKnown===true&&raw.generating===false&&raw.attachment===false&&raw.usageLimited===false&&
     !raw.manualInteraction&&!raw.contextFull&&!raw.error&&raw.sendEnabled===true&&
-    raw.draftText===attempt.prompt&&JSON.stringify(raw.turns)===attempt.turns;
+    raw.draftText===attempt.prompt&&sameTurnEvidence(raw.turns,attempt.turns);
    if(!same)delete op.sendAttempt;
    else submitRejected=Array.isArray(raw.sendRejectionKeys)&&raw.sendRejectionKeys.some(key=>!attempt.previousKeys.includes(key));
   }
@@ -86,7 +99,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
     prior.recoveryPage===navigationFailure.pageId&&raw.pageId===navigationFailure.pageId&&
     raw.documentId===navigationFailure.documentId&&raw.composerKey===navigationFailure.composerKey&&
     raw.navigationTarget===navigationFailure.target&&raw.draftText===navigationFailure.draft&&
-    raw.turnsKnown===true&&JSON.stringify(raw.turns)===navigationFailure.turns&&
+    raw.turnsKnown===true&&sameTurnEvidence(raw.turns,navigationFailure.turns)&&
     raw.online===true&&raw.supported===true&&raw.authenticated===true&&raw.pageLoaded===true&&
     raw.generating===false&&raw.attachment===false&&raw.usageLimited===false&&!raw.manualInteraction;
    if(!same)navigationFailure=null;
@@ -151,7 +164,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
    const applied=effects.navigate(raw);
    if(applied==="rejected"){
     navigationFailure={pageId:raw.pageId,documentId:raw.documentId,composerKey:raw.composerKey,
-     target:raw.navigationTarget,draft:raw.draftText,turns:JSON.stringify(raw.turns)};
+     target:raw.navigationTarget,draft:raw.draftText,turns:copyTurnEvidence(raw.turns)};
     manualInvalidated=false;
     return true;
    }
@@ -178,10 +191,10 @@ function createPageActions({read,classify,effects,clock=Date.now}){
    const after=read();
    if(op!==insertion||manualInvalidated)return true;
    const unchanged=after.pageId===op.pageId&&after.documentId===op.documentId&&after.composerKey===op.composerKey&&
-    after.turnsKnown===true&&JSON.stringify(after.turns)===JSON.stringify(raw.turns);
+    after.turnsKnown===true&&sameTurnEvidence(after.turns,raw.turns);
    op.owned=unchanged&&after.draftText===prompt;
    if(!op.owned&&unchanged&&raw.draftText===""&&after.draftText===""&&typeof raw.documentId==="string"&&raw.documentId&&Number.isFinite(at))
-    op.pendingInsertion={at,prompt,turns:JSON.stringify(raw.turns)};
+    op.pendingInsertion={at,prompt,turns:copyTurnEvidence(raw.turns)};
    return true;
   }
   if(action==="send-start"||action==="send-repeat"||action==="retry-send"){
@@ -196,7 +209,7 @@ function createPageActions({read,classify,effects,clock=Date.now}){
    if(applied===false){op=previous;return false}
    if(applied!==true)throw Error("Send outcome uncertain");
    // No retry evidence after an effect with an uncertain outcome.
-   if(op===submitted&&!manualInvalidated)op.sendAttempt={at,prompt,turns:JSON.stringify(raw.turns),previousKeys:[...(raw.sendRejectionKeys||[])]};
+   if(op===submitted&&!manualInvalidated)op.sendAttempt={at,prompt,turns:copyTurnEvidence(raw.turns),previousKeys:[...(raw.sendRejectionKeys||[])]};
    return true;
   }
   return false;
@@ -214,7 +227,7 @@ function createDomEffects({document,window,read,inputScope=createInputScope()}){
     latest.navigationAllowed===raw.navigationAllowed&&latest.navigationTarget===raw.navigationTarget&&
     latest.contextFull===raw.contextFull&&latest.error===raw.error&&
     JSON.stringify(latest.sendRejectionKeys||[])===JSON.stringify(raw.sendRejectionKeys||[])&&
-    JSON.stringify(latest.turns)===JSON.stringify(raw.turns);
+    sameTurnEvidence(latest.turns,raw.turns);
  }
  function current(raw,requireSend=false){
   const latest=read();
