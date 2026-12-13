@@ -79,11 +79,16 @@ function createContentController({store,makeRuntime,makeAdapter,publish,clock=Da
    }else{
     if(record.enabled)throw Error("Stop before editing");
     if(type==="save-settings")bind(await store.saveSettings(id,record.revision,payload));
+    else if(type==="clear-settings"){
+     const cleared=await store.clearSettings(id,record.revision);
+     if(g!==generation||disposed)throw Error("Action cancelled");
+     bind(cleared);
+    }
     else if(type==="save-preset"){library=await store.savePreset(library.revision,payload);preset=library.preset}
     else if(type==="delete-preset")library=await store.deletePreset(library.revision,payload.id);
     else throw Error("Unsupported action");
    }
-   draw();return {ok:true,state:state(),preset,message:type==="enable"?"Enabled.":"Saved."};
+   draw();return {ok:true,state:state(),preset,message:type==="enable"?"Enabled.":type==="clear-settings"?"Chat settings cleared. Saved prompts preserved.":"Saved."};
   }catch{report("Action not confirmed; rechecking state");return {ok:false,error:"Action not confirmed. Check state before retrying."}}
   finally{uiBusy=false}
  }
