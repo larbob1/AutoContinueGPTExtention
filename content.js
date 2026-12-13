@@ -1,90 +1,93 @@
 "use strict";
 (()=>{
- const marker="__autocontinueFirefoxControllerV1";
- if(globalThis[marker])return;
- // Reserve a single bootstrap, including when panel construction fails.
- // The timer remains independent of the asynchronous controller tick.
- globalThis[marker]=true;
- const documentId=crypto.randomUUID(),identities=new WeakMap();
- let sequence=0,suspended=false,timer=null,controller=null,panel=null,lastTick=null,startupWarned=false;
- const identity=e=>{if(!identities.has(e))identities.set(e,documentId+":"+(++sequence));return identities.get(e)};
- const completionTracker=createCompletionTracker();
- const read=()=>readPage(document,{pathname:location.pathname,search:location.search,online:navigator.onLine,
-  pageId:documentId+":"+location.pathname,documentId,identity,completionTracker,manualInteraction:suspended});
- const inputScope=createInputScope();
- function bootstrap(){
-  if(controller&&panel)return true;
-  if(!document.body)return false;
-  let candidate=null;
+ if(globalThis.__autocontinueSimpleV2)return;
+ globalThis.__autocontinueSimpleV2=true;
+ const defaults=()=>({startingPrompt:"",repeatingPrompt:"great let's continue",replaceDraft:false});
+ let settings=defaults(),presets=[],libraryReady=false,panel=null,notice="",settingsVersion=0,libraryVersion=0,userCommand=0;
+ const log=[];let lastStatus=null;
+ const channel="autocontinue:simple:v2";
+ async function request(type,fields={}){
+  let timer;
   try{
-   const store=createStateTransport({send:m=>browser.runtime.sendMessage(m)});
-   let preference=null;
-   candidate=AutoContinuePanel.mountPanel({onAction:(type,payload)=>controller?controller.action(type,payload):Promise.resolve({ok:false,error:"Controller initializing"}),
-    onCollapse:value=>preference?.save(value)});
-   if(browser.storage?.local&&typeof AutoContinuePanel.createCollapsePreference==="function"){
-    preference=AutoContinuePanel.createCollapsePreference({storage:browser.storage.local,onChange:value=>candidate.setCollapsed(value),
-     report:message=>console.warn("AutoContinue:",message)});
-   }
-   const next=createContentController({store,makeRuntime:o=>createRuntime({...o,decide}),
-    makeAdapter:()=>createPageActions({read,classify:classifyPage,effects:createDomEffects({document,window,read,inputScope})}),
-    publish:s=>candidate.setState(s)});
-   document.body.append(candidate.host);
-   panel=candidate;controller=next;startupWarned=false;
-   void preference?.load();
-   return true;
-  }catch{
-   try{candidate?.destroy()}catch{}
-   if(!startupWarned){console.warn("AutoContinue: startup failed; retry scheduled");startupWarned=true}
-   return false;
-  }
+   const result=await Promise.race([browser.runtime.sendMessage({channel,type,...fields}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("Storage request timed out")),3000)})]);
+   if(result?.ok!==true)throw Error(result?.error||"Saved settings unavailable");
+   return result.value;
+  }finally{clearTimeout(timer)}
  }
- function mount(){if(panel&&!panel.host.isConnected&&document.body)document.body.append(panel.host)}
- function manual(e){
-  if(!controller||!panel||!e.isTrusted||e.composedPath().includes(panel.host)||inputScope.owns(e))return;
-  if(composerInteraction(document,e))controller.invalidate();
+ function publish(){
+  const s=loop.state();
+  if(s.status!==lastStatus){lastStatus=s.status;log.push(new Date().toISOString()+" "+s.status);if(log.length>100)log.shift()}
+  panel?.setState({...s,ready:true,settings,presets,libraryReady,storageNotice:notice,log:[...log]});
  }
- function schedule(){
-  if(!suspended&&timer===null)timer=setTimeout(()=>{timer=null;loop()},1000);
- }
- function loop(){
-  if(suspended)return;
+ const page=createChatPage({document,window,editingPanel:()=>panel?.isEditing()===true});
+ async function rollover(config,alive){
+  const url=new URL(location.href),temp=url.searchParams.getAll("temporary-chat");
+  if(!/^\/c\/[^/]+\/?$/.test(url.pathname)||temp.length>1||temp.length===1&&temp[0]!=="true")return false;
+  const target=temp.length?"/?temporary-chat=true":"/";
   try{
-   if(!bootstrap())return;
-   mount();
-   const job=controller.tick();
-   // Coalesced ticks are observed once. A hung promise must not stop
-   // panel maintenance or prevent an advisory watchdog message.
-   if(job!==lastTick){
-    lastTick=job;
-    Promise.resolve(job).catch(()=>console.warn("AutoContinue: content tick failed")).finally(()=>{if(lastTick===job)lastTick=null});
+   if(await request("handoff",{settings:config,target})!==true)return false;
+   if(!alive()||page.block()!=="context"||page.generating()||page.draft()||page.attachment()){
+    void request("cancelHandoff").catch(()=>{});return false;
    }
-  }catch{console.warn("AutoContinue: content maintenance failed")}
-  finally{schedule()}
+   location.assign(target);return true;
+  }catch{void request("cancelHandoff").catch(()=>{});return false}
  }
- for(const name of ["beforeinput","pointerdown","keydown","paste","drop"])document.addEventListener(name,manual,true);
- window.addEventListener("pagehide",()=>{
-  suspended=true;completionTracker(null);
-  if(timer!==null){clearTimeout(timer);timer=null}
-  controller?.invalidate();
- });
- window.addEventListener("pageshow",e=>{if(e.persisted&&suspended){suspended=false;loop()}});
+ const loop=createLoop({page,rollover,notify:publish});
+ function storageNotice(s){notice=s;publish()}
+ function remember(config){
+  const version=++settingsVersion;settings={...config};publish();
+  void request("saveSettings",{settings:config}).then(()=>{
+   if(version===settingsVersion)storageNotice("");
+  },()=>{
+   if(version===settingsVersion)storageNotice("Current prompts remain usable; settings could not be saved.");
+  });
+ }
+ async function onAction(type,payload={}){
+  try{
+   if(type==="enable"){
+    userCommand++;
+    if(!loop.start(payload))return {ok:false,error:"Enter a repeating prompt or stop the current run."};
+    remember(payload);return {ok:true,message:"Enabled. Edits apply to the next run."};
+   }
+   if(type==="stop"){
+    userCommand++;loop.stop();void request("cancelHandoff").catch(()=>{});
+    return {ok:true,message:"Stopped."};
+   }
+   if(type==="save-settings"||type==="clear-settings"){
+    const version=++settingsVersion,next=await request(type==="save-settings"?"saveSettings":"clearSettings",{settings:payload});
+    if(version===settingsVersion){settings=next;storageNotice("")}
+    return {ok:true,state:{settings},message:type==="clear-settings"?"Chat settings cleared; saved prompts preserved.":"Saved."};
+   }
+   if(type==="save-preset"||type==="delete-preset"){
+    const version=++libraryVersion,next=await request(type==="save-preset"?"savePreset":"deletePreset",payload);
+    if(version===libraryVersion){presets=next.items;libraryReady=true;storageNotice("")}
+    return {ok:true,preset:next.preset,state:{presets},message:type==="delete-preset"?"Deleted.":"Saved."};
+   }
+   return {ok:false,error:"Unsupported action"};
+  }catch(error){return {ok:false,error:error?.message||"Settings unavailable"}}
+ }
+ let preference=null;
+ panel=AutoContinuePanel.mountPanel({onAction,initial:{ready:true},onCollapse:value=>preference?.save(value)});
+ document.body.append(panel.host);publish();
+ if(browser.storage?.local){
+  preference=AutoContinuePanel.createCollapsePreference({storage:browser.storage.local,onChange:value=>panel.setCollapsed(value)});
+  void preference.load();
+ }
+ const initialSettingsVersion=settingsVersion,initialLibraryVersion=libraryVersion,initialCommand=userCommand;
+ void request("readSettings").then(value=>{
+  if(settingsVersion===initialSettingsVersion){settings=value;publish()}
+ },()=>storageNotice("Saved chat settings unavailable; you can still type and Enable."));
+ void request("listPresets").then(value=>{
+  if(libraryVersion===initialLibraryVersion){presets=value.items;libraryReady=true;publish()}
+ },()=>storageNotice("Saved prompt library unavailable; custom prompts still work."));
+ // Only explicit conversation rollover resumes across documents.
+ void request("consumeHandoff").then(config=>{
+  if(config&&userCommand===initialCommand&&!loop.state().enabled){settings=config;publish();loop.start(config)}
+ },()=>{});
  browser.runtime.onMessage.addListener(m=>{
-  if(m?.channel==="autocontinue:toolbar:v1"&&m.type==="stop"){
-   if(suspended||!controller)return Promise.resolve(false);
-   // Stop latches locally before any asynchronous persistence. A missing
-   // panel must not prevent it; remounting is only best effort.
-   const result=controller.action("stop");
-   try{mount();schedule()}catch{}
-   return Promise.resolve(result).then(r=>r?.ok===true,()=>false);
-  }
-  if(m?.channel!=="autocontinue:watch:v1")return undefined;
-  if(suspended||!controller)return Promise.resolve(m.type==="health"?null:false);
-  if(m.type==="health")return Promise.resolve(controller.health(m.epoch));
-  if(m.type==="wake"){
-   mount();schedule();
-   return Promise.resolve(controller.wake(m.epoch,m.request));
-  }
+  if(m?.channel===channel&&m.type==="stop"){void onAction("stop");return Promise.resolve(true)}
   return undefined;
  });
- loop();
+ window.addEventListener("pagehide",()=>{userCommand++;loop.stop()});
+ setInterval(()=>{if(!panel.host.isConnected&&document.body)document.body.append(panel.host)},1000);
 })();

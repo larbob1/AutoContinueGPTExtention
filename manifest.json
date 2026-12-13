@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "AutoContinue Firefox (development)",
-  "version": "0.1.0",
-  "description": "Reliability-first prompt continuation for desktop Firefox.",
+  "version": "0.2.0",
+  "description": "Tab-local prompt continuation with saved prompts and independent settings.",
   "browser_specific_settings": {
     "gecko": {
       "id": "auto-continue-rewrite@local.example",
@@ -12,8 +12,7 @@
   "permissions": [
     "storage",
     "sessions",
-    "tabs",
-    "alarms"
+    "tabs"
   ],
   "host_permissions": [
     "https://chatgpt.com/*",
@@ -21,12 +20,6 @@
   ],
   "background": {
     "scripts": [
-      "store.js",
-      "firefox-bridge.js",
-      "state-transport.js",
-      "progress-watchdog.js",
-      "progress-supervisor.js",
-      "action-scheduler.js",
       "background.js"
     ]
   },
@@ -37,13 +30,8 @@
         "https://chat.openai.com/*"
       ],
       "js": [
-        "core.js",
-        "runtime.js",
-        "page-observer.js",
-        "page-actions.js",
-        "state-transport.js",
+        "loop.js",
         "panel.js",
-        "content-controller.js",
         "content.js"
       ],
       "run_at": "document_idle",

@@ -41,18 +41,18 @@ dialog .actions{justify-content:flex-end;margin:0}dialog .actions button{flex:0 
 <div class="body" id="body">
 <section><h2>Starting prompt</h2><label for="presets">Saved prompts</label><select id="presets"><option value="">Custom prompt</option></select>
 <label for="name">Prompt name</label><input id="name" type="text" maxlength="100" placeholder="Name your prompt">
-<div class="prompt-heading"><label for="starter">Starting prompt text</label><button type="button" class="quiet expand" id="expand-starter" title="Expand starting prompt" aria-label="Expand starting prompt" aria-haspopup="dialog" aria-controls="starter-dialog" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2h4v4M14 2l-5 5M6 14H2v-4M2 14l5-5"/></svg></button></div><div id="starter-slot"><textarea id="starter" placeholder="Instructions for a new chat"></textarea></div>
+<div class="prompt-heading"><label for="starter">Starting prompt text</label><button type="button" class="quiet expand" id="expand-starter" title="Expand starting prompt" aria-label="Expand starting prompt" aria-haspopup="dialog" aria-controls="starter-dialog" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2h4v4M14 2l-5 5M6 14H2v-4M2 14l5-5"/></svg></button></div><div id="starter-slot"><textarea id="starter" placeholder="Optional instructions for a new chat"></textarea></div>
 <div class="actions"><button type="button" id="save-preset" class="primary">Save prompt</button><button type="button" id="delete-preset" class="quiet danger" disabled>Delete</button></div>
-<p class="muted">Saved prompts are reusable across chats.</p></section>
+<p class="muted">Saved prompts are reusable across chats. A blank starting prompt uses the repeating prompt.</p></section>
 <section><h2>Repeating prompt</h2><label for="repeat">Text to send after a finished response</label><textarea id="repeat" placeholder="great let's continue"></textarea>
 <label class="check"><input type="checkbox" id="replace"><span>Replace existing unsent text automatically<br><small>Attachments are always protected.</small></span></label>
-<div class="actions"><button type="button" id="save-settings" class="primary">Save chat settings</button><button type="button" id="clear-settings" class="quiet danger" disabled>Clear chat settings</button></div><p class="muted" id="feedback" role="status"></p></section>
-<section><details><summary>Recovery</summary><div class="policy"><div><small>Response deadline</small><strong>20 min</strong></div><div><small>Confirmed recovery retry</small><strong>15–120 sec</strong></div></div>
-<dialog id="starter-dialog" aria-labelledby="starter-dialog-title"><div class="heading"><h2 id="starter-dialog-title">Starting prompt editor</h2><button type="button" class="quiet icon" id="close-editor" aria-label="Close prompt editor">×</button></div><div class="editor-slot" id="expanded-slot"></div><p class="muted">Changes return to the main panel automatically. Save the prompt or chat settings there to keep them.</p><div class="actions"><button type="button" class="primary" id="done-editor">Done</button></div></dialog><p class="muted">Wait for account usage limits to clear. Retry only confirmed failed sends.</p></details></section>
+<div class="actions"><button type="button" id="save-settings" class="primary">Save chat settings</button><button type="button" id="clear-settings" class="quiet danger" disabled>Clear chat settings</button></div><p class="muted">Edits apply on the next Enable; saving is optional for the current run.</p><p class="muted" id="feedback" role="status"></p><p class="muted" id="storage-note" role="status"></p></section>
+<section><details><summary>Recovery</summary><div class="policy"><div><small>Idle settling</small><strong>2 sec</strong></div><div><small>Unconfirmed send</small><strong>Manual</strong></div></div>
+<p class="muted">Usage limits stop the run. Only an explicit conversation-length limit can open a new chat; protected drafts stay in place. An uncertain send waits for a reply or manual intervention.</p></details></section>
 <section><details><summary>Diagnostics</summary><label for="log">Recent activity</label><textarea id="log" readonly></textarea><div class="actions"><button type="button" id="copy-log">Copy log</button></div></details></section>
-</div></div>`;
+</div><dialog id="starter-dialog" aria-labelledby="starter-dialog-title"><div class="heading"><h2 id="starter-dialog-title">Starting prompt editor</h2><button type="button" class="quiet icon" id="close-editor" aria-label="Close prompt editor">×</button></div><div class="editor-slot" id="expanded-slot"></div><p class="muted">Changes return to the main panel automatically. Save the prompt or chat settings there to keep them.</p><div class="actions"><button type="button" class="primary" id="done-editor">Done</button></div></dialog></div>`;
 function validateSettings(s) {
-  if (typeof s.startingPrompt!=="string" || !s.startingPrompt.trim()) throw Error("Enter a starting prompt.");
+  if (typeof s.startingPrompt!=="string") throw Error("Invalid starting prompt.");
   if (typeof s.repeatingPrompt!=="string" || !s.repeatingPrompt.trim()) throw Error("Enter a repeating prompt.");
   return {startingPrompt:s.startingPrompt,repeatingPrompt:s.repeatingPrompt,replaceDraft:!!s.replaceDraft};
 }
@@ -69,9 +69,9 @@ function samePresets(a,b){
  return a===b||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((p,i)=>p.id===b[i]?.id&&p.name===b[i]?.name&&p.prompt===b[i]?.prompt);
 }
 function controls({ready=false,libraryReady=ready,enabled=false,pending=false,dirty=false,selected=false,validPreset=false,validSettings=false}) {
-  return {enable:ready&&!enabled&&!pending&&!dirty&&validSettings,stop:enabled,
-    edit:ready&&!enabled&&!pending,savePreset:ready&&libraryReady&&!enabled&&!pending&&validPreset,
-    deletePreset:ready&&libraryReady&&!enabled&&!pending&&selected,saveSettings:ready&&!enabled&&!pending&&dirty&&validSettings};
+  return {enable:!enabled&&validSettings,stop:enabled,
+    edit:true,savePreset:!pending&&validPreset,
+    deletePreset:!pending&&selected,saveSettings:!pending&&dirty&&validSettings,clearSettings:!pending};
 }
 // Store only a UI boolean, independently of run state. Coalesce changes
 // while a write is pending and ignore a late initial read after user input.
@@ -140,11 +140,12 @@ function mountPanel({onAction,initial={},onCollapse=()=>{}}) {
     const c=controls({...data,pending,dirty:dirty(),selected:!!selected,validPreset:valid(validatePreset,preset()),validSettings:valid(validateSettings,value())});
     for(const id of ["name","starter","repeat","replace","expand-starter"]) $(id).disabled=!c.edit;
     $("presets").disabled=!c.edit||data.libraryReady===false;
-    $("clear-settings").disabled=!c.edit;
+    $("clear-settings").disabled=!c.clearSettings;
     if(!c.edit&&editorDialog.open)closeEditor();
     for(const [id,flag] of [["enable","enable"],["stop","stop"],["save-preset","savePreset"],["delete-preset","deletePreset"],["save-settings","saveSettings"]]) $(id).disabled=!c[flag];
     $("status").textContent=data.status||(data.enabled?"Enabled":"Off");
-    $("count").textContent=Number.isInteger(data.count)?data.count+" verified"+(data.progressOverdue?" | 30+ min without response":""):"";
+    $("storage-note").textContent=data.storageNotice||"";
+    $("count").textContent=Number.isInteger(data.count)?data.count+" completed"+(data.progressOverdue?" | 30+ min without response":""):"";
     $("count").title=Number.isInteger(data.progressMinutes)?data.progressMinutes+" minutes since last verified response or activation":"";
     $("count").style.color=data.progressOverdue?"#f0aaaa":"";
     root.querySelector(".panel").classList.toggle("running",data.enabled);
@@ -173,31 +174,33 @@ function mountPanel({onAction,initial={},onCollapse=()=>{}}) {
     sync();
   }
   async function action(type,payload,apply){
-    if(disposed || (pending&&type!=="stop"))return;
-    const generation=++actionGeneration;
-    pending=true;sync();
+    const control=type==="enable"||type==="stop";
+    if(disposed||pending&&!control)return;
+    const generation=control?++actionGeneration:actionGeneration;
+    if(!control){pending=true;sync()}
     try{
       const result=await onAction(type,payload);
       if(!result||result.ok!==true)throw Error(result?.error||"Action was not confirmed.");
-      if(disposed||generation!==actionGeneration)return;
+      if(disposed||control&&generation!==actionGeneration)return;
       if(apply)apply(result);
       if(result.state)setState(result.state);
       $("feedback").textContent=result.message||"Saved.";
-    }catch(error){if(!disposed&&generation===actionGeneration)$("feedback").textContent=String(error.message||error)}
-    finally{if(generation===actionGeneration){pending=false;if(!disposed)sync()}}
+    }catch(error){if(!disposed&&(!control||generation===actionGeneration))$("feedback").textContent=String(error.message||error)}
+    finally{if(!control)pending=false;if(!disposed)sync()}
   }
   $("presets").addEventListener("change",()=>{selected=$("presets").value;const p=data.presets.find(x=>x.id===selected);if(p){$("name").value=p.name;$("starter").value=p.prompt}else{$("name").value=""}sync()});
   for(const id of ["name","starter","repeat","replace"]) $(id).addEventListener("input",sync);
   $("save-preset").addEventListener("click",userEvent(()=>{if($("save-preset").disabled)return;const p=validatePreset(preset());void action("save-preset",p,result=>{if(result.preset?.id){selected=result.preset.id; if(result.state?.presets){data.presets=result.state.presets;showPresets()}}})}));
   $("delete-preset").addEventListener("click",userEvent(()=>{if(!$("delete-preset").disabled&&window.confirm("Delete this saved prompt?"))void action("delete-preset",{id:selected},()=>{selected="";$("name").value=""})}));
-  $("save-settings").addEventListener("click",userEvent(()=>{if($("save-settings").disabled)return;const s=validateSettings(value());void action("save-settings",s,result=>{if(result.state?.settings)data.settings=result.state.settings;else data.settings=s;loadSettings()})}));
+  $("save-settings").addEventListener("click",userEvent(()=>{if($("save-settings").disabled)return;const s=validateSettings(value());void action("save-settings",s,result=>{data.settings=result.state?.settings||s})}));
   $("clear-settings").addEventListener("click",userEvent(()=>{
     if($("clear-settings").disabled||!window.confirm("Clear this tab’s saved prompts and unsaved edits? Your reusable saved prompt library will be preserved."))return;
+    const before=value();
     void action("clear-settings",{},result=>{
-      if(result.state?.settings){data.settings=result.state.settings;selected="";$("name").value="";loadSettings();showPresets()}
+      if(result.state?.settings){const unchanged=sameSettings(value(),before);data.settings=result.state.settings;if(unchanged){selected="";$("name").value="";loadSettings();showPresets()}}
     });
   }));
-  $("enable").addEventListener("click",userEvent(()=>{if(!$("enable").disabled)void action("enable",{})}));
+  $("enable").addEventListener("click",userEvent(()=>{if(!$("enable").disabled)void action("enable",validateSettings(value()))}));
   $("stop").addEventListener("click",userEvent(()=>{if(!$("stop").disabled)void action("stop",{})}));
   $("copy-log").addEventListener("click",userEvent(async()=>{try{await navigator.clipboard.writeText($("log").value);$("feedback").textContent="Log copied."}catch{$("log").focus();$("log").select()}}));
   function setCollapsed(collapsed){
@@ -209,7 +212,7 @@ function mountPanel({onAction,initial={},onCollapse=()=>{}}) {
   }
   $("collapse").addEventListener("click",userEvent(()=>{const collapsed=!$("body").hidden;setCollapsed(collapsed);onCollapse(collapsed)}));
   loadSettings();showPresets();sync();
-  return {host,setState,setCollapsed,destroy(){disposed=true;closeEditor();host.remove()}};
+  return {host,setState,setCollapsed,isEditing:()=>["INPUT","TEXTAREA","SELECT"].includes(root.activeElement?.tagName),destroy(){disposed=true;closeEditor();host.remove()}};
 }
 return {mountPanel,createCollapsePreference,validateSettings,validatePreset,controls,sameSettings,samePresets,MARKUP};
 })();
